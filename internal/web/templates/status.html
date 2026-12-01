@@ -203,6 +203,34 @@ details.fold[open] > summary h2::before { transform: rotate(90deg); }
 .repo-common { padding: 0 16px 8px; color: var(--muted); font-size: 12.5px; }
 .a-repos .zero td { color: var(--muted); }
 
+.btn.sm { padding: 3px 10px; font-size: 12.5px; }
+.btn.icon { padding: 0 6px; margin-left: 4px; font-size: 12px; line-height: 20px; border-color: transparent; color: var(--muted); background: transparent; }
+tr:hover .btn.icon, .btn.icon:focus-visible { border-color: var(--line); }
+.btn.primary { background: var(--link); border-color: var(--link); color: #fff; }
+.btn.primary:hover:not([disabled]) { filter: brightness(1.08); color: #fff; }
+.btn.danger { color: var(--bad); }
+.btn.danger:hover:not([disabled]) { border-color: var(--bad); color: var(--bad); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+dialog#editor { width: min(680px, calc(100vw - 24px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
+dialog#editor::backdrop { background: rgba(10, 12, 16, .45); }
+.editor { padding: 16px 20px 18px; }
+.editor-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.editor-h h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.editor fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px 12px; margin: 0 0 12px; min-width: 0; }
+.editor legend { font-weight: 600; padding: 0 4px; }
+.editor label { display: block; margin: 8px 0 0; font-weight: 550; font-size: 13px; }
+.editor label .sub { font-weight: normal; }
+.editor input:not([type=checkbox]):not([type=radio]), .editor select, .editor textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-weight: normal; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+.editor textarea { resize: vertical; min-height: 80px; }
+.editor input[readonly] { color: var(--muted); }
+.editor input:focus, .editor select:focus, .editor textarea:focus { outline: 2px solid var(--link); outline-offset: 0; border-color: transparent; }
+.editor .row { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: end; }
+.editor .row > label { flex: 1 1 180px; }
+.editor .row > label.check { flex: 0 0 auto; }
+.editor label.check { display: inline-flex; align-items: center; gap: 6px; font-weight: normal; margin-top: 10px; }
+.editor-actions { display: flex; gap: 8px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+.pick { list-style: none; margin: 8px 0 0; padding: 0; max-height: 60vh; overflow-y: auto; }
+.pick li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
 footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: center; }
 
 @keyframes enter { from { opacity: 0; transform: translateY(-4px); background: var(--panel-2); } to { opacity: 1; transform: none; } }
@@ -234,6 +262,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 {{template "content" .}}
 </div>
 </main>
+<dialog id="editor" aria-labelledby="editor-title"><div id="editor-body"></div></dialog>
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/idiomorph-ext.min.js" defer></script>
 <script src="/static/live.js" defer></script>
@@ -447,7 +476,8 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
   </section>
 
   <section class="panel a-repos" id="repos">
-    <div class="ph"><h2>Repositories <span class="count">({{len .Repos}})</span></h2><span class="hint">by reviews, {{.History.Days}} days</span></div>
+    <div class="ph"><h2>Repositories <span class="count">({{len .Repos}})</span></h2>
+      {{if .CanEdit}}<button type="button" class="btn sm" hx-get="/repos/add" hx-target="#editor-body">+ Add</button>{{else}}<span class="hint">by reviews, {{.History.Days}} days</span>{{end}}</div>
     {{with .RepoColumns.Common}}<div class="repo-common">{{range $i, $c := .}}{{if $i}} · {{end}}{{$c}}{{end}}</div>{{end}}
     {{if .Repos}}
     {{$cols := .RepoColumns}}
@@ -457,7 +487,8 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
       <tbody>
       {{range .Repos}}
       <tr{{if eq .Reviews 0}} class="zero"{{end}}>
-        <td class="nowrap"><a href="https://github.com/{{.Name}}/pulls" rel="noreferrer">{{.Name}}</a></td>
+        <td class="nowrap"><a href="https://github.com/{{.Name}}/pulls" rel="noreferrer">{{.Name}}</a>{{if $.CanEdit}}
+          <button type="button" class="btn icon" hx-get="/repos/form?name={{urlquery .Name}}" hx-target="#editor-body" aria-label="Edit {{.Name}}" title="Edit settings">✎</button>{{end}}</td>
         <td><div class="repo-bar"><div class="track"><span style="width: {{.BarPct}}%"></span></div><b>{{.Reviews}}</b></div></td>
         <td class="nowrap">{{if .LastReviewed.IsZero}}never{{else}}<span title="{{clock .LastReviewed}}">{{ago .LastReviewed}}</span>{{end}}</td>
         {{if $cols.Mode}}<td>{{.Mode}}</td>{{end}}

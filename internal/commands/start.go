@@ -144,6 +144,7 @@ func startStatusPage(ctx context.Context, cfg config.Config, store *state.Store,
 		Health:      daemon.ReadHealth,
 		Activity:    daemon.Activity,
 		RequestPoll: daemon.RequestPoll,
+		ConfigPath:  config.DefaultConfigPath(),
 	}
 	if announce {
 		fmt.Printf("  Status page: %s\n\n", ui.BrandStyle.Render("http://"+cfg.Web.Listen+"/"))

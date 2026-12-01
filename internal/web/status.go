@@ -36,7 +36,10 @@ type Sources struct {
 	// RequestPoll asks the daemon for a poll cycle now; nil hides the
 	// "Poll now" button (the page isn't running inside the daemon).
 	RequestPoll func() bool
-	Now         func() time.Time // defaults to time.Now
+	// ConfigPath is the config file the repository editor writes; "" turns
+	// editing off.
+	ConfigPath string
+	Now        func() time.Time // defaults to time.Now
 }
 
 // Status is everything the page shows; /api/status returns it as JSON.
@@ -52,6 +55,7 @@ type Status struct {
 	Reviews     []ReviewItem      `json:"reviews"`
 	Repos       []RepoItem        `json:"repos"`
 	CanPoll     bool              `json:"-"`
+	CanEdit     bool              `json:"-"`
 	// RepoColumns drives which repo settings get their own column.
 	RepoColumns RepoColumns `json:"-"`
 	State       PageState   `json:"state"`
@@ -223,6 +227,7 @@ func Collect(src Sources) Status {
 		GeneratedAt:          now,
 		HasLive:              src.Activity != nil,
 		CanPoll:              src.RequestPoll != nil,
+		CanEdit:              src.ConfigPath != "",
 		Live:                 src.Activity.Snapshot(),
 		ReviewTimeoutSeconds: int(cfg.ReviewTimeout.Seconds()),
 		History:              History{Days: chartDays},

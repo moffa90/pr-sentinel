@@ -96,3 +96,24 @@
   tick();
   setInterval(tick, 1000);
 })();
+
+// Repository editor: forms load into a <dialog> outside the polled content,
+// so refreshes never touch what is being typed.
+(() => {
+  "use strict";
+  const dialog = document.getElementById("editor");
+  const body = document.getElementById("editor-body");
+  if (!dialog || !body) return;
+  document.body.addEventListener("htmx:afterSwap", (e) => {
+    if (e.detail.target === body && !dialog.open) dialog.showModal();
+  });
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog || e.target.closest("[data-close]")) dialog.close();
+  });
+  dialog.addEventListener("close", () => { body.replaceChildren(); });
+  document.body.addEventListener("config-saved", () => {
+    // Show the confirmation briefly, then close and refresh the page.
+    setTimeout(() => dialog.close(), 900);
+    document.dispatchEvent(new Event("visible-again"));
+  });
+})();

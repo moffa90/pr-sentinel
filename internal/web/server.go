@@ -19,7 +19,7 @@ import (
 	"github.com/moffa90/pr-sentinel/internal/config"
 )
 
-//go:embed templates/status.html
+//go:embed templates/*.html
 var templateFS embed.FS
 
 //go:embed static/*.js
@@ -46,7 +46,7 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 		}
 		return events
 	},
-}).ParseFS(templateFS, "templates/status.html"))
+}).ParseFS(templateFS, "templates/status.html", "templates/repos.html"))
 
 // NewHandler returns the status page's HTTP handler:
 //
@@ -74,6 +74,7 @@ func NewHandler(src Sources) http.Handler {
 	mux.HandleFunc("GET /{$}", render("status.html"))
 	mux.HandleFunc("GET /partial", render("content"))
 	mux.Handle("GET /static/", http.FileServerFS(staticFS))
+	registerRepoRoutes(mux, src)
 
 	// Actions answer with the refreshed content, which htmx morphs in.
 	mux.HandleFunc("POST /actions/poll", func(w http.ResponseWriter, r *http.Request) {

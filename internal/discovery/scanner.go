@@ -82,3 +82,14 @@ func ParseGitHubRemote(remote string) string {
 	}
 	return matches[1] + "/" + matches[2]
 }
+
+// OriginRepo returns the GitHub "owner/repo" of the git repository at
+// repoPath's origin remote, or "" when it isn't a git repository with a
+// GitHub origin.
+func OriginRepo(repoPath string) string {
+	info, err := os.Stat(filepath.Join(repoPath, ".git"))
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return ParseGitHubRemote(getOriginRemote(repoPath))
+}
