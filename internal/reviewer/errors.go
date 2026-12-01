@@ -12,6 +12,44 @@ import (
 // someone logs in again.
 var ErrNotLoggedIn = errors.New("claude CLI is not logged in")
 
+// ErrUsageLimit is wrapped by a review error when the claude CLI refused to
+// run because the account hit its usage limit (e.g. "You've hit your 5-hour
+// limit · resets 2:30pm"). Like ErrNotLoggedIn, no model ran and every other
+// run fails the same way until the limit resets.
+var ErrUsageLimit = errors.New("claude usage limit reached")
+
+// UsageLimitHint says what happens during a usage-limit pause.
+const UsageLimitHint = "reviews resume by themselves once the limit resets"
+
+// Blocked reports whether err means the claude CLI refused to run at all
+// (logged out or usage limit), so the run cost nothing and said nothing about
+// the PR.
+func Blocked(err error) bool {
+	return errors.Is(err, ErrNotLoggedIn) || errors.Is(err, ErrUsageLimit)
+}
+
+// usageLimitMarkers are lower-case fragments of the CLI's usage-limit
+// refusals. A miss reports the run as a generic failure instead.
+var usageLimitMarkers = []string{
+	"you've hit your",
+	"usage limit",
+	"limit · resets",
+	"limit reached",
+	"rate_limit_error",
+}
+
+// IsUsageLimitMessage reports whether msg is one of the claude CLI's
+// usage-limit refusals.
+func IsUsageLimitMessage(msg string) bool {
+	m := strings.ToLower(msg)
+	for _, marker := range usageLimitMarkers {
+		if strings.Contains(m, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // LoginHint tells a human how to fix ErrNotLoggedIn.
 const LoginHint = "run `claude` in a terminal as the user the daemon runs as, then /login"
 

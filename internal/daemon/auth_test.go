@@ -174,3 +174,53 @@ func TestRunPollCycleWith_InterruptedIsNotAnErrorAndFailuresAreRecorded(t *testi
 		t.Errorf("failure = %+v", f)
 	}
 }
+
+var errOverLimit = fmt.Errorf("%w: exit status 1: You've hit your 5-hour limit · resets 2:30pm", reviewer.ErrUsageLimit)
+
+// A usage-limit refusal is free and can't park a PR, like a logout; it also
+// proves the login works.
+func TestRunPollCycleWith_UsageLimitIsFree(t *testing.T) {
+	store := testStore(t)
+	cfg := testConfig(config.RepoConfig{Name: "o/r", Path: missingRepo, Mode: config.ModeDryRun})
+	fetcher := mockFetcher{prs: map[string][]github.PullRequest{
+		"o/r": {
+			{Repo: "o/r", Number: 1, HeadOID: "h1", CommitOIDs: []string{"h1"}},
+			{Repo: "o/r", Number: 2, HeadOID: "h2", CommitOIDs: []string{"h2"}},
+		},
+	}}
+	calls := stubReview(t, func() reviewer.ReviewResult { return reviewer.ReviewResult{Error: errOverLimit} })
+
+	r := RunPollCycleWith(context.Background(), cfg, store, nil, fetcher)
+	if !errors.Is(r.LimitError, reviewer.ErrUsageLimit) || r.AuthError != nil || !r.LoggedIn || r.Ran {
+		t.Errorf("limit=%v auth=%v loggedIn=%v ran=%v", r.LimitError, r.AuthError, r.LoggedIn, r.Ran)
+	}
+	if *calls != 1 || r.Skipped != 1 {
+		t.Errorf("claude ran %d times, skipped %d; want 1 and 1", *calls, r.Skipped)
+	}
+	if _, found, _ := store.GetAttempt("o/r", 1, "h1"); found {
+		t.Error("a usage-limit refusal must not count toward parking")
+	}
+	if n, _ := store.GetDailyCount(time.Now().UTC().Format("2006-01-02")); n != 0 {
+		t.Errorf("daily count = %d, want 0", n)
+	}
+}
+
+func TestAuthTracker_UsageLimitOutage(t *testing.T) {
+	rec := &recordingNotifier{}
+	d := notifier.NewDispatcher(rec)
+	var a authTracker
+	t0 := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+
+	a.observe(PollResult{LimitError: errOverLimit, LoggedIn: true}, d, t0)
+	a.observe(PollResult{LimitError: errOverLimit, LoggedIn: true}, d, t0.Add(10*time.Minute))
+	if len(rec.events) != 1 || !strings.Contains(rec.events[0].Alert, "usage limit") {
+		t.Fatalf("events = %+v, want one usage-limit alert", rec.events)
+	}
+	if h := a.annotate(HealthStatus{}); h.ClaudeLimitError == "" || h.ClaudeAuthError != "" {
+		t.Errorf("health = %+v", h)
+	}
+	a.observe(PollResult{LoggedIn: true, Ran: true}, d, t0.Add(20*time.Minute))
+	if h := a.annotate(HealthStatus{}); h.ClaudeLimitError != "" {
+		t.Errorf("health = %+v, want the limit cleared after a run", h)
+	}
+}

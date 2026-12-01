@@ -306,6 +306,9 @@ func cliError(detail, cliMsg, stderr string) error {
 	if IsAuthMessage(cliMsg) || IsAuthMessage(stderr) {
 		return fmt.Errorf("%w (%s): %s", ErrNotLoggedIn, LoginHint, detail)
 	}
+	if IsUsageLimitMessage(cliMsg) || IsUsageLimitMessage(stderr) {
+		return fmt.Errorf("%w (%s): %s", ErrUsageLimit, UsageLimitHint, detail)
+	}
 	return fmt.Errorf("claude exited with error: %s", detail)
 }
 

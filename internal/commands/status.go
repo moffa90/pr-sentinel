@@ -33,6 +33,11 @@ func runStatus(cmd *cobra.Command, args []string) error {
 			age := time.Since(health.LastPoll).Round(time.Second)
 			fmt.Printf("  Last poll: %s ago  |  Cycles: %d  |  Last errors: %d\n",
 				age, health.CycleCount, health.LastErrors)
+			if health.ClaudeLimitError != "" {
+				fmt.Printf("%s Claude CLI: %s — %s\n", ui.IconDot,
+					ui.WarningStyle.Render("usage limit reached, reviews paused"),
+					reviewer.UsageLimitHint)
+			}
 			if health.ClaudeAuthError != "" {
 				fmt.Printf("%s Claude CLI: %s — %s\n", ui.IconCross,
 					ui.ErrorStyle.Render("not logged in, reviews paused"),
@@ -56,10 +61,11 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		fmt.Printf("%s Could not open state store: %s\n", ui.IconCross, ui.MutedStyle.Render(err.Error()))
 	} else {
 		defer store.Close()
-		today := time.Now().Format("2006-01-02")
+		// UTC, the day the daemon counts its budget in.
+		today := time.Now().UTC().Format("2006-01-02")
 		count, countErr := store.GetDailyCount(today)
 		if countErr == nil {
-			fmt.Printf("%s Reviews today: %s / %d\n",
+			fmt.Printf("%s Model runs today (UTC): %s / %d\n",
 				ui.IconDot,
 				ui.BrandStyle.Render(fmt.Sprintf("%d", count)),
 				cfg.MaxReviewsPerDay,
