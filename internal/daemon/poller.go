@@ -445,7 +445,9 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			}
 			switch {
 			case rr.Error != nil:
-				slog.Info("review complete", "repo", w.repo.Name, "pr", w.pr.Number, "duration", rr.Duration.Round(time.Second))
+				// A failed run can still have spent money (e.g. an error after
+				// tokens were used); log it so the spend is on record.
+				slog.Info("review complete", "repo", w.repo.Name, "pr", w.pr.Number, "duration", rr.Duration.Round(time.Second), "cost_usd", rr.CostUSD, "models", strings.Join(rr.Models, ","))
 			case rr.Review != nil:
 				slog.Info("review complete", "repo", w.repo.Name, "pr", w.pr.Number, "duration", rr.Duration.Round(time.Second), "verdict", rr.Review.Verdict, "findings", rr.Review.FindingsSummary(), "cost_usd", rr.CostUSD, "models", strings.Join(rr.Models, ","))
 			default:
