@@ -144,3 +144,33 @@ func TestRequestPollHoldsOneRequest(t *testing.T) {
 	}
 	<-pollNow
 }
+
+// A review cut short by shutdown is not an error, and a real failure is
+// recorded with what failed.
+func TestRunPollCycleWith_InterruptedIsNotAnErrorAndFailuresAreRecorded(t *testing.T) {
+	store := testStore(t)
+	cfg := testConfig(config.RepoConfig{Name: "o/r", Path: missingRepo, Mode: config.ModeDryRun})
+	fetcher := mockFetcher{prs: map[string][]github.PullRequest{
+		"o/r": {{Repo: "o/r", Number: 1, HeadOID: "h1", CommitOIDs: []string{"h1"}}},
+	}}
+
+	stubReview(t, func() reviewer.ReviewResult {
+		return reviewer.ReviewResult{Error: fmt.Errorf("review cancelled: %w", context.Canceled)}
+	})
+	r := RunPollCycleWith(context.Background(), cfg, store, nil, fetcher)
+	if r.Errors != 0 || r.Interrupted != 1 || len(r.Failures) != 0 {
+		t.Errorf("errors=%d interrupted=%d failures=%v, want 0/1/none", r.Errors, r.Interrupted, r.Failures)
+	}
+	if _, found, _ := store.GetAttempt("o/r", 1, "h1"); found {
+		t.Error("an interrupted run must not count toward parking")
+	}
+
+	stubReview(t, func() reviewer.ReviewResult { return reviewer.ReviewResult{Error: errors.New("review timed out")} })
+	r = RunPollCycleWith(context.Background(), cfg, store, nil, fetcher)
+	if r.Errors != 1 || len(r.Failures) != 1 {
+		t.Fatalf("errors=%d failures=%v, want one recorded failure", r.Errors, r.Failures)
+	}
+	if f := r.Failures[0]; f.Repo != "o/r" || f.PRNumber != 1 || f.Stage != "Review" || f.Message != "review timed out" {
+		t.Errorf("failure = %+v", f)
+	}
+}

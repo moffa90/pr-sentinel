@@ -53,6 +53,25 @@ type PollResult struct {
 	// LoggedIn is true when at least one claude run this cycle got past
 	// authentication (it succeeded or failed for another reason).
 	LoggedIn bool
+	// Interrupted counts reviews cut short by daemon shutdown. They are not
+	// errors: they say nothing about the PR, and are retried later.
+	Interrupted int
+	// Failures describes each error counted in Errors, for the dashboard.
+	Failures []CycleFailure
+}
+
+// CycleFailure is one error in a poll cycle.
+type CycleFailure struct {
+	Repo     string `json:"repo,omitempty"`
+	PRNumber int64  `json:"pr_number,omitempty"`
+	Stage    string `json:"stage"` // what failed, e.g. "Review", "Fetching PRs"
+	Message  string `json:"message"`
+}
+
+// fail counts an error and records what it was.
+func (r *PollResult) fail(repo string, pr int64, stage string, err error) {
+	r.Errors++
+	r.Failures = append(r.Failures, CycleFailure{Repo: repo, PRNumber: pr, Stage: stage, Message: err.Error()})
 }
 
 // Activity receives what the daemon is doing, for the live status page.
@@ -193,7 +212,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 		if err != nil {
 			slog.Error("failed to fetch PRs", "repo", repo.Name, "error", err)
 			Activity.Add(activity.LevelError, repo.Name, 0, "Fetching PRs failed: "+err.Error())
-			result.Errors++
+			result.fail(repo.Name, 0, "Fetching PRs", err)
 			continue
 		}
 
@@ -220,7 +239,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			rec, err := store.GetReview(repo.Name, pr.Number)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				slog.Error("failed to check review state", "repo", repo.Name, "pr", pr.Number, "error", err)
-				result.Errors++
+				result.fail(repo.Name, pr.Number, "Reading review state", err)
 				continue
 			}
 			var recPtr *state.ReviewRecord
@@ -251,7 +270,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			attempt, tried, err := store.GetAttempt(repo.Name, pr.Number, pr.HeadOID)
 			if err != nil {
 				slog.Error("failed to read review attempts", "repo", repo.Name, "pr", pr.Number, "error", err)
-				result.Errors++
+				result.fail(repo.Name, pr.Number, "Reading review attempts", err)
 				continue
 			}
 			if ok, why := attemptGate(attempt, tried, time.Now()); !ok {
@@ -457,17 +476,25 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			if err := store.DecrementDailyCount(o.day); err != nil {
 				slog.Error("failed to refund daily count", "error", err)
 			}
-			result.Errors++
+			result.fail(o.work.repo.Name, o.work.pr.Number, "Review", o.result.Error)
 			continue
 		}
 		if !errors.Is(o.result.Error, context.Canceled) {
 			result.LoggedIn = true
 		}
+		if errors.Is(o.result.Error, context.Canceled) {
+			// Cut short by shutdown: settleAttempt keeps it from counting
+			// toward parking, and it is reviewed again on a later cycle.
+			slog.Info("review interrupted by shutdown; it will be retried", "repo", o.work.repo.Name, "pr", o.work.pr.Number)
+			settleAttempt(store, o.work, o.result.Error)
+			result.Interrupted++
+			continue
+		}
 		if o.result.Error != nil {
 			slog.Error("review failed", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", o.result.Error)
 			Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "Review failed: "+o.result.Error.Error())
 			settleAttempt(store, o.work, o.result.Error)
-			result.Errors++
+			result.fail(o.work.repo.Name, o.work.pr.Number, "Review", o.result.Error)
 			continue
 		}
 
@@ -476,7 +503,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			slog.Error("failed to publish review", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", err)
 			Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "Publishing failed: "+err.Error())
 			finishAttempt(store, o.work, err)
-			result.Errors++
+			result.fail(o.work.repo.Name, o.work.pr.Number, "Publishing", err)
 			continue
 		}
 		finishAttempt(store, o.work, nil)
@@ -499,6 +526,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 		"dry_run", result.DryRun,
 		"skipped", result.Skipped,
 		"errors", result.Errors,
+		"interrupted", result.Interrupted,
 	)
 
 	return result
@@ -659,6 +687,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 			LastPoll:       time.Now().UTC(),
 			CycleCount:     cycleCount,
 			LastErrors:     result.Errors,
+			LastFailures:   result.Failures,
 			PID:            os.Getpid(),
 			ScheduleActive: true,
 		})); err != nil {

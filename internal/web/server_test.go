@@ -404,3 +404,16 @@ func TestTodayLevel(t *testing.T) {
 		t.Errorf("ResetsAt = %v", got)
 	}
 }
+
+func TestDaemonCardListsLastCycleFailures(t *testing.T) {
+	src := testSources(t, daemon.HealthStatus{
+		LastPoll: time.Now(), LastErrors: 1,
+		LastFailures: []daemon.CycleFailure{{Repo: "o/r", PRNumber: 7, Stage: "Publishing", Message: "post review failed: <HTTP 422>"}},
+	}, nil)
+	body := get(t, NewHandler(src), "/partial", "127.0.0.1").Body.String()
+	for _, want := range []string{"1 error in the last cycle", "Show what failed", "Publishing", "o/r#7", "post review failed: &lt;HTTP 422&gt;"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}

@@ -76,6 +76,8 @@ type DaemonStatus struct {
 	LastPoll   time.Time `json:"last_poll,omitzero"`
 	Cycles     int       `json:"cycles"`
 	LastErrors int       `json:"last_errors"`
+	// Failures says what the last cycle's errors were.
+	Failures []daemon.CycleFailure `json:"failures,omitempty"`
 	// Stale is set when the last poll is older than two poll intervals plus a
 	// review timeout: the daemon is likely stuck or stopped.
 	Stale bool `json:"stale"`
@@ -261,6 +263,7 @@ func Collect(src Sources) Status {
 			LastPoll:   h.LastPoll,
 			Cycles:     h.CycleCount,
 			LastErrors: h.LastErrors,
+			Failures:   h.LastFailures,
 			Stale:      !h.LastPoll.IsZero() && now.Sub(h.LastPoll) > 2*cfg.PollInterval+cfg.ReviewTimeout,
 		}
 		if h.ClaudeAuthError != "" {

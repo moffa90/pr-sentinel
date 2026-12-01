@@ -92,6 +92,12 @@ body.offline #live-root { opacity: .55; filter: grayscale(.6); transition: opaci
 .meter { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; margin: 6px 0 4px; }
 .meter > span { display: block; height: 100%; background: var(--link); border-radius: 3px; transition: width .6s ease; }
 .meter.warn > span { background: var(--warn); } .meter.bad > span { background: var(--bad); }
+.kpi-errors { margin-top: 4px; font-size: 12.5px; }
+.kpi-errors summary { cursor: pointer; color: var(--link); }
+.kpi-errors ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.kpi-errors li { padding: 6px 8px; margin-top: 4px; border-radius: 8px; background: var(--warn-bg); }
+.kpi-errors .mono { color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; }
+.kpi-errors p { margin: 6px 0 0; color: var(--muted); }
 .vmix { display: inline-flex; gap: 10px; flex-wrap: wrap; }
 .vmix span { display: inline-flex; align-items: center; gap: 4px; }
 .mark { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
@@ -344,6 +350,21 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
       {{else}}
         <div class="value">{{if .Login.Error}}<span class="state-bad">✕ Login needed</span>{{else if .Daemon.Stale}}<span class="state-bad">✕ Stalled</span>{{else if gt .Daemon.LastErrors 0}}<span class="state-warn">! {{.Daemon.LastErrors}} error{{if ne .Daemon.LastErrors 1}}s{{end}} in the last cycle</span>{{else}}<span class="state-ok">✓ Healthy</span>{{end}}</div>
         <div class="detail">Last poll {{ago .Daemon.LastPoll}}</div>
+        {{if and (gt .Daemon.LastErrors 0) (not .Login.Error) (not .Daemon.Stale)}}
+        <details class="kpi-errors" id="d-cycle-errors">
+          <summary>{{if .Daemon.Failures}}Show what failed{{else}}Details{{end}}</summary>
+          {{if .Daemon.Failures}}
+          <ul>
+            {{range .Daemon.Failures}}
+            <li><strong>{{.Stage}}</strong>{{if .Repo}} · {{if .PRNumber}}<a href="{{prurl .Repo .PRNumber}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a>{{else}}{{.Repo}}{{end}}{{end}}
+              <div class="mono">{{.Message}}</div></li>
+            {{end}}
+          </ul>
+          {{else}}
+          <p>This cycle ran before error details were recorded. See <code>~/.config/pr-sentinel/daemon.log</code>.</p>
+          {{end}}
+        </details>
+        {{end}}
       {{end}}
     </div>
     <div class="kpi">
