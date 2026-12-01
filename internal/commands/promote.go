@@ -38,17 +38,22 @@ func runDemote(cmd *cobra.Command, args []string) error {
 
 func setMode(repoName, mode string) error {
 	cfgPath := config.DefaultConfigPath()
-	cfg, err := config.Load(cfgPath)
+	hash, err := config.FileHash(cfgPath)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
 
-	if err := cfg.SetRepoMode(repoName, mode); err != nil {
+	// UpdateRepos rather than Save: it keeps the file's comments and the
+	// other repos as they are, and refuses if the file changes underneath.
+	_, err = config.UpdateRepos(cfgPath, hash, func(repos []config.RepoConfig) ([]config.RepoConfig, error) {
+		c := config.Config{Repos: repos}
+		if err := c.SetRepoMode(repoName, mode); err != nil {
+			return nil, err
+		}
+		return c.Repos, nil
+	})
+	if err != nil {
 		return fmt.Errorf("setting mode: %w", err)
-	}
-
-	if err := config.Save(cfg, cfgPath); err != nil {
-		return fmt.Errorf("saving config: %w", err)
 	}
 
 	badge := ui.ModeBadge(mode)

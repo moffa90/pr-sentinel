@@ -592,3 +592,27 @@ func TestIsAuthMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestIsUsageLimitMessage(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"You've hit your 5-hour limit · resets 2:30pm (America/New_York)":          true,
+		`API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}`:      true,
+		"Claude AI usage limit reached|1764612000":                                 true,
+		"Not logged in · Please run /login":                                        false,
+		"failed review: the limit of 3 retries was used up in a test, not the API": false,
+	} {
+		if got := IsUsageLimitMessage(msg); got != want {
+			t.Errorf("IsUsageLimitMessage(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
+func TestCliErrorWrapsUsageLimit(t *testing.T) {
+	err := cliError("exit status 1: You've hit your 5-hour limit", "You've hit your 5-hour limit · resets 2:30pm", "")
+	if !errors.Is(err, ErrUsageLimit) || !Blocked(err) || errors.Is(err, ErrNotLoggedIn) {
+		t.Errorf("err = %v, want ErrUsageLimit only", err)
+	}
+	if Blocked(errors.New("review timed out")) {
+		t.Error("a timeout is not a refusal")
+	}
+}

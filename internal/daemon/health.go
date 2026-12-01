@@ -23,6 +23,10 @@ type HealthStatus struct {
 	// isn't logged in; ClaudeAuthErrorSince is when that was first seen.
 	ClaudeAuthError      string     `json:"claude_auth_error,omitempty"`
 	ClaudeAuthErrorSince *time.Time `json:"claude_auth_error_since,omitempty"`
+	// ClaudeLimitError is set while the claude CLI is refusing runs because
+	// the account hit its usage limit.
+	ClaudeLimitError      string     `json:"claude_limit_error,omitempty"`
+	ClaudeLimitErrorSince *time.Time `json:"claude_limit_error_since,omitempty"`
 }
 
 // HealthPath returns the path to the health status file.
