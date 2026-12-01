@@ -84,7 +84,7 @@ func TestStatusPage_ShowsDataAndEscapesIt(t *testing.T) {
 		"Claude CLI is not logged in",
 		"https://github.com/o/r/pull/7",
 		"o/r#8", "parked", "abcdef1", "claude exited with error: boom",
-		"approved", "1 <span class=\"muted\">/ 200",
+		"approved", "1 <small>/ 200", "✕ Claude login needed", "auto-merge squash",
 		"&lt;script&gt;",
 		"squash",
 	} {
@@ -343,5 +343,64 @@ func TestActionRetryClearsParkedAttempt(t *testing.T) {
 		if rec := post(t, h, "/actions/retry", bad, htmxSameOrigin); rec.Code != http.StatusBadRequest {
 			t.Errorf("%v: status = %d, want 400", bad, rec.Code)
 		}
+	}
+}
+
+func TestPageStateAndRepoColumns(t *testing.T) {
+	src := testSources(t, daemon.HealthStatus{LastPoll: time.Now()}, nil)
+	cfg := src.Config()
+	cfg.Repos = append(cfg.Repos, config.RepoConfig{Name: "o/busy", Mode: config.ModeLive, AutoMerge: config.AutoMergeConfig{Enabled: true, Strategy: "squash"}, Issues: config.IssuesConfig{Enabled: true}})
+	src.Config = func() config.Config { return cfg }
+	if err := src.Store.RecordReview(state.ReviewRecord{Repo: "o/busy", PRNumber: 1, Mode: "live", ReviewOutput: `{"verdict":"comment"}`, ReviewedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	tr := activity.New(10)
+	src.Activity = tr
+
+	st := Collect(src)
+	if st.Repos[0].Name != "o/busy" || st.Repos[0].LastReviewed.IsZero() {
+		t.Errorf("repos = %+v, want the reviewed repo first with a last-review time", st.Repos)
+	}
+	if st.RepoColumns.Mode || st.RepoColumns.AutoMerge || !st.RepoColumns.Issues {
+		t.Errorf("columns = %+v, want only Issues to differ", st.RepoColumns)
+	}
+	if st.State.Kind != "idle" {
+		t.Errorf("state = %+v, want idle", st.State)
+	}
+
+	tr.CycleStarted()
+	tr.ReviewStarted(activity.Run{Repo: "o/busy", PRNumber: 2, Kind: "review"})
+	if st := Collect(src); st.State.Kind != "busy" || !strings.Contains(st.State.Title, "Reviewing 1") {
+		t.Errorf("state = %+v, want busy", st.State)
+	}
+	if err := src.Store.BeginAttempt("o/busy", 3, "h"); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.Store.FinishAttempt("o/busy", 3, "h", false, "x"); err != nil {
+		t.Fatal(err)
+	}
+	tr.ReviewEnded("o/busy", 2)
+	tr.CycleFinished("")
+	if st := Collect(src); st.State.Kind != "warn" || !strings.Contains(st.State.Title, "1 need attention") {
+		t.Errorf("state = %+v, want warn", st.State)
+	}
+
+	body := get(t, NewHandler(src), "/", "127.0.0.1").Body.String()
+	if !strings.Contains(body, "<title>⚠ 1 need attention · pr-sentinel</title>") {
+		t.Error("initial tab title does not reflect the state")
+	}
+}
+
+func TestTodayLevel(t *testing.T) {
+	for _, tt := range []struct {
+		runs, limit int
+		want        string
+	}{{10, 200, "ok"}, {160, 200, "warn"}, {200, 200, "bad"}, {0, 0, "ok"}} {
+		if got := (TodayStatus{Runs: tt.runs, Limit: tt.limit}).Level(); got != tt.want {
+			t.Errorf("%d/%d: level = %q, want %q", tt.runs, tt.limit, got, tt.want)
+		}
+	}
+	if got := (TodayStatus{Date: "2026-12-01"}).ResetsAt(); !got.Equal(time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("ResetsAt = %v", got)
 	}
 }

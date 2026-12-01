@@ -614,6 +614,8 @@ func TestFailingAttempts(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	mustBegin("o/r", 4, "d") // first run still in progress: no error yet
+
 	got, err := s.FailingAttempts(10)
 	if err != nil {
 		t.Fatalf("FailingAttempts: %v", err)
@@ -690,5 +692,24 @@ func TestClearAttempt(t *testing.T) {
 	}
 	if ok, _ := s.ClearAttempt("o/r", 3, "h"); ok {
 		t.Error("clearing a missing record reported success")
+	}
+}
+
+func TestRepoLastReviewed(t *testing.T) {
+	s := newTestStore(t)
+	for _, at := range []string{"2026-11-01T10:00:00Z", "2026-11-20T10:00:00Z"} {
+		if err := s.RecordReview(ReviewRecord{Repo: "o/a", PRNumber: 1, Mode: "live"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE reviewed_prs SET reviewed_at = ? WHERE id = (SELECT MAX(id) FROM reviewed_prs)`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.RepoLastReviewed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC); !got["o/a"].Equal(want) {
+		t.Errorf("last reviewed = %v, want %v", got["o/a"], want)
 	}
 }

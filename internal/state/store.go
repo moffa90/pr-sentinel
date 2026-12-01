@@ -683,6 +683,28 @@ func (s *Store) DailyReviewStats(since time.Time) ([]DayStats, error) {
 	return out, rows.Err()
 }
 
+// RepoLastReviewed returns when each repo was last reviewed.
+func (s *Store) RepoLastReviewed() (map[string]time.Time, error) {
+	rows, err := s.db.Query(`SELECT repo, MAX(reviewed_at) FROM reviewed_prs GROUP BY repo`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var repo, at string
+		if err := rows.Scan(&repo, &at); err != nil {
+			return nil, err
+		}
+		t, err := time.Parse(time.RFC3339, at)
+		if err != nil {
+			return nil, fmt.Errorf("parsing reviewed_at %q for %s: %w", at, repo, err)
+		}
+		out[repo] = t
+	}
+	return out, rows.Err()
+}
+
 // RepoReviewCounts returns the number of stored reviews per repo since t.
 func (s *Store) RepoReviewCounts(since time.Time) (map[string]int, error) {
 	rows, err := s.db.Query(
@@ -731,7 +753,8 @@ type AttemptRecord struct {
 }
 
 // FailingAttempts returns heads whose latest run failed, most recent first,
-// skipping PRs the store has seen closed. These are the PRs the daemon is
+// skipping PRs the store has seen closed. A first run still in progress has
+// no error yet and isn't listed. These are the PRs the daemon is
 // backing off from or has parked.
 func (s *Store) FailingAttempts(limit int) ([]AttemptRecord, error) {
 	rows, err := s.db.Query(
@@ -740,7 +763,7 @@ func (s *Store) FailingAttempts(limit int) ([]AttemptRecord, error) {
 		                  WHERE r.repo = a.repo AND r.pr_number = a.pr_number
 		                  ORDER BY r.reviewed_at DESC LIMIT 1), '')
 		 FROM review_attempts a
-		 WHERE a.succeeded = 0 AND a.attempts > 0
+		 WHERE a.succeeded = 0 AND a.attempts > 0 AND a.last_error != ''
 		   AND NOT EXISTS (SELECT 1 FROM reviewed_prs r
 		                   WHERE r.repo = a.repo AND r.pr_number = a.pr_number AND r.closed_at != '')
 		 ORDER BY a.last_attempt_at DESC

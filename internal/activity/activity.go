@@ -38,6 +38,9 @@ type Event struct {
 	Repo     string    `json:"repo,omitempty"`
 	PRNumber int64     `json:"pr_number,omitempty"`
 	Message  string    `json:"message"`
+	// Verdict is set on a published review ("approve", "comment",
+	// "request-changes") so the page can mark it by verdict.
+	Verdict string `json:"verdict,omitempty"`
 }
 
 // Cycle is the state of the poll loop.
@@ -176,6 +179,16 @@ func (t *Tracker) Add(level, repo string, pr int64, message string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.addLocked(Event{Level: level, Repo: repo, PRNumber: pr, Message: message})
+}
+
+// AddReview appends a published review's outcome, tagged with its verdict.
+func (t *Tracker) AddReview(repo string, pr int64, verdict, message string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.addLocked(Event{Level: LevelOK, Repo: repo, PRNumber: pr, Verdict: verdict, Message: message})
 }
 
 func (t *Tracker) addLocked(e Event) {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -51,6 +52,9 @@ type Status struct {
 	Reviews     []ReviewItem      `json:"reviews"`
 	Repos       []RepoItem        `json:"repos"`
 	CanPoll     bool              `json:"-"`
+	// RepoColumns drives which repo settings get their own column.
+	RepoColumns RepoColumns `json:"-"`
+	State       PageState   `json:"state"`
 	// ReviewTimeoutSeconds lets the page show how far a running review is
 	// toward its timeout.
 	ReviewTimeoutSeconds int `json:"review_timeout_seconds"`
@@ -108,6 +112,27 @@ func (t TodayStatus) Percent() int {
 	return p
 }
 
+// Level grades budget use for display: "bad" when spent, "warn" from 80%.
+func (t TodayStatus) Level() string {
+	switch {
+	case t.Limit > 0 && t.Runs >= t.Limit:
+		return "bad"
+	case t.Percent() >= 80:
+		return "warn"
+	default:
+		return "ok"
+	}
+}
+
+// ResetsAt is when the daily budget resets: the next UTC midnight.
+func (t TodayStatus) ResetsAt() time.Time {
+	d, err := time.Parse("2006-01-02", t.Date)
+	if err != nil {
+		return time.Time{}
+	}
+	return d.AddDate(0, 0, 1)
+}
+
 // AttentionItem is a PR head whose last review run failed.
 type AttentionItem struct {
 	Repo        string    `json:"repo"`
@@ -146,6 +171,23 @@ type RepoItem struct {
 	Issues    string `json:"issues"`
 	Reviews   int    `json:"reviews"` // stored reviews in the History window
 	BarPct    int    `json:"-"`       // Reviews relative to the busiest repo
+	// LastReviewed is the latest stored review in any window; zero if none.
+	LastReviewed time.Time `json:"last_reviewed,omitzero"`
+}
+
+// RepoColumns says which per-repo settings differ between repos. A setting
+// that is the same everywhere is shown once (Common) instead of per row.
+type RepoColumns struct {
+	Mode, AutoMerge, Issues bool
+	Common                  []string
+}
+
+// PageState is the one-line state of the whole dashboard, for the browser
+// tab title, the favicon and screen-reader announcements.
+type PageState struct {
+	Kind  string `json:"kind"`  // "bad", "warn", "busy" or "idle"
+	Title string `json:"title"` // the tab title
+	Say   string `json:"say"`   // announced when it changes; no timers in it
 }
 
 // History is the recent-days summary and its charts.
@@ -153,6 +195,7 @@ type History struct {
 	Days        int              `json:"days"`
 	Reviews     int              `json:"reviews"`
 	Approved    int              `json:"approved"`
+	Commented   int              `json:"commented"`
 	ChangesReq  int              `json:"changes_requested"`
 	CostUSD     float64          `json:"cost_usd"`
 	PerDay      []state.DayStats `json:"per_day"` // newest first
@@ -194,6 +237,7 @@ func Collect(src Sources) Status {
 		for _, d := range h.PerDay {
 			h.Reviews += d.Total()
 			h.Approved += d.Approved
+			h.Commented += d.Commented
 			h.ChangesReq += d.ChangesRequest
 			h.CostUSD += d.CostUSD
 		}
@@ -306,6 +350,13 @@ func Collect(src Sources) Status {
 		item.Reviews = repoCounts[r.Name]
 		st.Repos = append(st.Repos, item)
 	}
+	if last, err := src.Store.RepoLastReviewed(); err != nil {
+		st.Problems = append(st.Problems, fmt.Sprintf("last review times unavailable: %v", err))
+	} else {
+		for i := range st.Repos {
+			st.Repos[i].LastReviewed = last[st.Repos[i].Name]
+		}
+	}
 	maxRepo := 0
 	for _, r := range st.Repos {
 		maxRepo = max(maxRepo, r.Reviews)
@@ -315,8 +366,78 @@ func Collect(src Sources) Status {
 			st.Repos[i].BarPct = st.Repos[i].Reviews * 100 / maxRepo
 		}
 	}
+	// Busiest first; most recently reviewed breaks ties, then name.
+	sort.SliceStable(st.Repos, func(i, j int) bool {
+		a, b := st.Repos[i], st.Repos[j]
+		if a.Reviews != b.Reviews {
+			return a.Reviews > b.Reviews
+		}
+		if !a.LastReviewed.Equal(b.LastReviewed) {
+			return a.LastReviewed.After(b.LastReviewed)
+		}
+		return a.Name < b.Name
+	})
+	st.RepoColumns = repoColumns(st.Repos)
+	st.State = pageState(st)
 
 	return st
+}
+
+// repoColumns finds the settings that differ between repos.
+func repoColumns(repos []RepoItem) RepoColumns {
+	var c RepoColumns
+	if len(repos) == 0 {
+		return c
+	}
+	first := repos[0]
+	for _, r := range repos[1:] {
+		c.Mode = c.Mode || r.Mode != first.Mode
+		c.AutoMerge = c.AutoMerge || r.AutoMerge != first.AutoMerge
+		c.Issues = c.Issues || r.Issues != first.Issues
+	}
+	if !c.Mode {
+		c.Common = append(c.Common, "all "+first.Mode)
+	}
+	if !c.AutoMerge {
+		c.Common = append(c.Common, "auto-merge "+first.AutoMerge)
+	}
+	if !c.Issues {
+		c.Common = append(c.Common, "issues "+first.Issues)
+	}
+	return c
+}
+
+// pageState sums the page up in one line, worst news first.
+func pageState(st Status) PageState {
+	const suffix = " · pr-sentinel"
+	switch {
+	case st.Login.Error != "":
+		return PageState{Kind: "bad", Title: "✕ Claude login needed" + suffix, Say: "Claude CLI is not logged in; reviews are paused."}
+	case st.Daemon.Known && st.Daemon.Stale:
+		return PageState{Kind: "bad", Title: "✕ Daemon stalled" + suffix, Say: "The daemon has stopped polling."}
+	}
+	parked := 0
+	for _, a := range st.Attention {
+		if a.Parked {
+			parked++
+		}
+	}
+	if st.HasLive && len(st.Live.Running) > 0 {
+		n := len(st.Live.Running)
+		t := fmt.Sprintf("● Reviewing %d", n)
+		if parked > 0 {
+			t += fmt.Sprintf(" · ⚠ %d parked", parked)
+		}
+		return PageState{Kind: "busy", Title: t + suffix, Say: fmt.Sprintf("Reviewing %d pull request%s.", n, plural(n))}
+	}
+	if len(st.Attention) > 0 {
+		n := len(st.Attention)
+		return PageState{Kind: "warn", Title: fmt.Sprintf("⚠ %d need attention", n) + suffix, Say: fmt.Sprintf("%d pull request%s need attention.", n, plural(n))}
+	}
+	if st.HasLive && st.Live.Cycle.Running {
+		return PageState{Kind: "busy", Title: "● Polling" + suffix, Say: "Polling GitHub."}
+	}
+	return PageState{Kind: "idle", Title: "Idle" + suffix, Say: "Idle."}
 }
 
 // prURL is the GitHub web URL of a pull request.

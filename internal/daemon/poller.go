@@ -480,7 +480,11 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			continue
 		}
 		finishAttempt(store, o.work, nil)
-		Activity.Add(activity.LevelOK, o.work.repo.Name, o.work.pr.Number, outcomeMessage(o, po.Posted))
+		verdict := ""
+		if o.result.Review != nil {
+			verdict = string(o.result.Review.Verdict)
+		}
+		Activity.AddReview(o.work.repo.Name, o.work.pr.Number, verdict, outcomeMessage(o, po.Posted))
 		if po.Posted {
 			result.Posted++
 		} else {
@@ -500,7 +504,8 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 	return result
 }
 
-// outcomeMessage summarises a published review for the activity feed.
+// outcomeMessage summarises a published review for the activity feed. Cost is
+// left out: the dashboard doesn't show it (the daemon log still has it).
 func outcomeMessage(o reviewOutcome, posted bool) string {
 	verb := "reviewed (dry-run)"
 	if posted {
@@ -510,7 +515,7 @@ func outcomeMessage(o reviewOutcome, posted bool) string {
 	if r := o.result.Review; r != nil {
 		msg += fmt.Sprintf(": %s, %s", r.Verdict, r.FindingsSummary())
 	}
-	return msg + fmt.Sprintf(" · %s · $%.2f", o.result.Duration.Round(time.Second), o.result.CostUSD)
+	return msg + fmt.Sprintf(" · %s", o.result.Duration.Round(time.Second))
 }
 
 // detectClosedPRs checks if any tracked PRs in the DB are no longer open.
