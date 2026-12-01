@@ -423,3 +423,46 @@ func TestConfigFilePermissionsTightened(t *testing.T) {
 		t.Errorf("after Save perm = %o, want 600", info.Mode().Perm())
 	}
 }
+
+func TestValidate_Web(t *testing.T) {
+	tests := []struct {
+		name    string
+		web     WebConfig
+		wantErr bool
+	}{
+		{name: "disabled ignores listen", web: WebConfig{Enabled: false, Listen: "0.0.0.0:80"}},
+		{name: "default", web: WebConfig{Enabled: true, Listen: DefaultWebListen}},
+		{name: "localhost", web: WebConfig{Enabled: true, Listen: "localhost:9000"}},
+		{name: "ipv6 loopback", web: WebConfig{Enabled: true, Listen: "[::1]:9000"}},
+		{name: "all interfaces", web: WebConfig{Enabled: true, Listen: "0.0.0.0:8787"}, wantErr: true},
+		{name: "empty host", web: WebConfig{Enabled: true, Listen: ":8787"}, wantErr: true},
+		{name: "lan address", web: WebConfig{Enabled: true, Listen: "192.168.1.10:8787"}, wantErr: true},
+		{name: "no port", web: WebConfig{Enabled: true, Listen: "127.0.0.1"}, wantErr: true},
+		{name: "bad port", web: WebConfig{Enabled: true, Listen: "127.0.0.1:http-ish"}, wantErr: true},
+		{name: "empty", web: WebConfig{Enabled: true, Listen: ""}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Web = tt.web
+			err := cfg.Validate()
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Validate() err = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoad_WebDefaultsWhenAbsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("github_user: u\nweb:\n  enabled: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.Web.Enabled || cfg.Web.Listen != DefaultWebListen {
+		t.Errorf("web = %+v, want enabled on %s", cfg.Web, DefaultWebListen)
+	}
+}

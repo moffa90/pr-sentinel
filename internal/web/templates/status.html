@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<noscript><meta http-equiv="refresh" content="{{refresh}}"></noscript>
+<title>pr-sentinel status</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #667085; --line: #e4e7ec;
+  --ok: #12805c; --ok-bg: #e7f6ef; --warn: #a15c00; --warn-bg: #fff4e0; --bad: #b42318; --bad-bg: #fdecea;
+  --accent: #3b5bdb; --bar: #dfe3ea;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115; --panel: #171a21; --text: #e6e8ee; --muted: #98a2b3; --line: #262b36;
+    --ok: #4cc38a; --ok-bg: #12261d; --warn: #f0b44c; --warn-bg: #2b2111; --bad: #f97066; --bad-bg: #2d1514;
+    --accent: #8ea2ff; --bar: #2a2f3b;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 48px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 20px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 15px; margin: 28px 0 10px; }
+h2 .count { color: var(--muted); font-weight: normal; }
+.muted { color: var(--muted); }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.banner { border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; border: 1px solid transparent; }
+.banner.bad { background: var(--bad-bg); border-color: var(--bad); }
+.banner.warn { background: var(--warn-bg); border-color: var(--warn); }
+.banner p { margin: 6px 0 0; }
+.banner pre { white-space: pre-wrap; word-break: break-word; margin: 6px 0 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.card .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.card .value { font-size: 22px; font-weight: 600; margin: 4px 0 2px; }
+.card .detail { color: var(--muted); font-size: 12.5px; }
+.pill { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pill.ok { color: var(--ok); background: var(--ok-bg); }
+.pill.warn { color: var(--warn); background: var(--warn-bg); }
+.pill.bad { color: var(--bad); background: var(--bad-bg); }
+.pill.neutral { color: var(--muted); background: var(--bar); }
+.bar { height: 6px; background: var(--bar); border-radius: 3px; overflow: hidden; margin-top: 8px; }
+.bar > span { display: block; height: 100%; background: var(--accent); }
+.table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td.num { text-align: right; white-space: nowrap; }
+td.nowrap { white-space: nowrap; }
+.title { max-width: 420px; }
+.error { max-width: 460px; word-break: break-word; color: var(--muted); }
+.empty { padding: 18px; color: var(--muted); }
+footer { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
+.now { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; }
+.now-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; }
+.now-sub { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+.pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); flex: none; }
+.pulse.busy { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.pulse.idle { background: var(--muted); }
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { .pulse.busy { animation: none; } }
+.live-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+@media (max-width: 860px) { .live-grid { grid-template-columns: minmax(0, 1fr); } }
+.feed { list-style: none; margin: 0; padding: 0; max-height: 360px; overflow-y: auto; }
+.feed li { display: grid; grid-template-columns: 64px 10px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.feed li:last-child { border-bottom: none; }
+.feed .t { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.feed .msg { word-break: break-word; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--muted); }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.error { background: var(--bad); } .dot.info { background: var(--accent); }
+.elapsed { font-variant-numeric: tabular-nums; }
+.header-right { display: flex; align-items: center; gap: 10px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>pr-sentinel</h1>
+  <span class="header-right"><span id="conn" class="pill neutral" aria-live="polite">connecting</span></span>
+</header>
+<div id="live-root">
+{{template "content" .}}
+</div>
+</main>
+<script src="/static/live.js" defer></script>
+</body>
+</html>
+{{define "content"}}
+<div class="muted" style="margin: -12px 0 14px; font-size: 12.5px;">Updated {{hms .GeneratedAt}}</div>
+
+{{with .Login}}{{if .Error}}
+<section class="banner bad" role="alert">
+  <strong>Claude CLI is not logged in. Reviews are paused{{with .Since}} since {{clock .}}{{end}}.</strong>
+  <p>To fix: {{.Hint}}. Reviews resume on the next cycle.</p>
+  <pre>{{.Error}}</pre>
+</section>
+{{end}}{{end}}
+
+{{if and .Daemon.Known .Daemon.Stale}}
+<section class="banner warn" role="alert">
+  <strong>The daemon hasn't polled since {{clock .Daemon.LastPoll}} ({{ago .Daemon.LastPoll}}).</strong>
+  <p>It may be stuck. Check <code>~/.config/pr-sentinel/daemon.log</code>.</p>
+</section>
+{{end}}
+
+{{range .Problems}}<section class="banner warn">{{.}}</section>{{end}}
+
+{{if .HasLive}}{{with .Live}}
+<section class="now" aria-live="polite">
+  {{if .Cycle.Running}}
+    <div class="now-line"><span class="pulse busy"></span>
+      {{if .Cycle.Polling}}Polling {{.Cycle.Polling}}…
+      {{else if .Running}}Reviewing {{len .Running}} PR{{if ne (len .Running) 1}}s{{end}}{{if gt .Cycle.Queued (len .Running)}} · {{.Cycle.Queued}} queued this cycle{{end}}
+      {{else}}Finishing cycle…{{end}}
+    </div>
+    <div class="now-sub">Cycle {{.Cycle.Number}} started <span data-since="{{rfc .Cycle.StartedAt}}" class="elapsed"></span> ago</div>
+  {{else if .Cycle.Number}}
+    <div class="now-line"><span class="pulse idle"></span>Idle{{if not .Cycle.NextPollAt.IsZero}} · next poll <span data-until="{{rfc .Cycle.NextPollAt}}" class="elapsed"></span>{{end}}</div>
+    <div class="now-sub">Last cycle finished {{hms .Cycle.FinishedAt}}: {{.Cycle.LastResult}}</div>
+  {{else}}
+    <div class="now-line"><span class="pulse idle"></span>Waiting for the first poll cycle</div>
+  {{end}}
+</section>
+
+<div class="live-grid">
+  <div>
+    <h2 style="margin-top: 4px;">In progress <span class="count">({{len .Running}})</span></h2>
+    <div class="table-wrap">
+    {{if .Running}}
+    <table>
+      <thead><tr><th>PR</th><th>Title</th><th class="num">Running for</th></tr></thead>
+      <tbody>
+      {{range .Running}}
+      <tr>
+        <td class="nowrap"><a href="{{prurl .Repo .PRNumber}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a>
+          <div class="muted">{{.Kind}}</div></td>
+        <td class="title">{{.Title}}</td>
+        <td class="num"><span data-since="{{rfc .StartedAt}}" class="elapsed">{{ago .StartedAt}}</span></td>
+      </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{else}}
+    <div class="empty">No reviews running.</div>
+    {{end}}
+    </div>
+  </div>
+  <div>
+    <h2 style="margin-top: 4px;">Live feed</h2>
+    <div class="table-wrap">
+    {{if .Events}}
+    <ul class="feed">
+    {{range first 60 .Events}}
+      <li><span class="t" title="{{clock .At}}">{{hms .At}}</span><span class="dot {{.Level}}"></span>
+        <span class="msg">{{if .Repo}}{{if .PRNumber}}<a href="{{prurl .Repo .PRNumber}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a>{{else}}{{.Repo}}{{end}} · {{end}}{{.Message}}</span></li>
+    {{end}}
+    </ul>
+    {{else}}
+    <div class="empty">Nothing yet. Events since the daemon started appear here.</div>
+    {{end}}
+    </div>
+  </div>
+</div>
+<div style="height: 16px"></div>
+{{end}}{{end}}
+
+<section class="cards">
+  <div class="card">
+    <div class="label">Daemon</div>
+    {{if not .Daemon.Known}}
+      <div class="value"><span class="pill neutral">unknown</span></div>
+      <div class="detail">No health file yet</div>
+    {{else}}
+      <div class="value">
+        {{if .Login.Error}}<span class="pill bad">paused</span>
+        {{else if .Daemon.Stale}}<span class="pill warn">stale</span>
+        {{else if gt .Daemon.LastErrors 0}}<span class="pill warn">errors</span>
+        {{else}}<span class="pill ok">healthy</span>{{end}}
+      </div>
+      <div class="detail">Last poll {{ago .Daemon.LastPoll}} · {{.Daemon.Cycles}} cycles</div>
+      <div class="detail">Last cycle errors: {{.Daemon.LastErrors}} · PID {{.Daemon.PID}}</div>
+    {{end}}
+  </div>
+
+  <div class="card">
+    <div class="label">Schedule</div>
+    {{if not .Schedule.Configured}}
+      <div class="value"><span class="pill ok">24/7</span></div>
+      <div class="detail">No schedule configured</div>
+    {{else if .Schedule.Active}}
+      <div class="value"><span class="pill ok">active</span></div>
+      <div class="detail">{{.Schedule.Window}}</div>
+    {{else}}
+      <div class="value"><span class="pill neutral">paused</span></div>
+      <div class="detail">{{if .Schedule.NextChange}}Opens {{.Schedule.NextChange}}{{else}}{{.Schedule.Window}}{{end}}</div>
+    {{end}}
+  </div>
+
+  <div class="card">
+    <div class="label">Model runs today (UTC)</div>
+    <div class="value">{{.Today.Runs}} <span class="muted">/ {{.Today.Limit}}</span></div>
+    <div class="bar"><span style="width: {{.Today.Percent}}%"></span></div>
+    <div class="detail">{{.Today.Date}}</div>
+  </div>
+
+  <div class="card">
+    <div class="label">Cost today (UTC)</div>
+    <div class="value">{{money .Today.CostUSD}}</div>
+    <div class="detail">Recorded reviews only</div>
+  </div>
+</section>
+
+<h2>Needs attention <span class="count">({{len .Attention}})</span></h2>
+<div class="table-wrap">
+{{if .Attention}}
+<table>
+  <thead><tr><th>PR</th><th>Title</th><th>Head</th><th>Status</th><th>Last error</th><th>Last try</th></tr></thead>
+  <tbody>
+  {{range .Attention}}
+  <tr>
+    <td class="nowrap"><a href="{{.URL}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a></td>
+    <td class="title">{{if .Title}}{{.Title}}{{else}}<span class="muted">—</span>{{end}}</td>
+    <td class="mono">{{short .HeadOID}}</td>
+    <td>{{if .Parked}}<span class="pill bad">parked</span>{{else}}<span class="pill warn">retrying</span>{{end}}
+        <div class="muted">{{.Attempts}} failed · {{.Next}}</div></td>
+    <td class="error mono">{{.LastError}}</td>
+    <td class="nowrap">{{ago .LastAttempt}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<div class="empty">No failing reviews.</div>
+{{end}}
+</div>
+
+<h2>Recent reviews <span class="count">({{len .Reviews}})</span></h2>
+<div class="table-wrap">
+{{if .Reviews}}
+<table>
+  <thead><tr><th>When</th><th>PR</th><th>Title</th><th>Verdict</th><th>Findings</th><th>Mode</th><th class="num">Cost</th><th>Model</th></tr></thead>
+  <tbody>
+  {{range .Reviews}}
+  <tr>
+    <td class="nowrap" title="{{clock .ReviewedAt}}">{{ago .ReviewedAt}}</td>
+    <td class="nowrap"><a href="{{.URL}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a></td>
+    <td class="title">{{.Title}} <span class="muted">· {{.Author}}</span></td>
+    <td>{{if eq .Verdict "approve"}}<span class="pill ok">approved</span>
+        {{else if eq .Verdict "request-changes"}}<span class="pill bad">changes</span>
+        {{else if eq .Verdict "comment"}}<span class="pill neutral">comment</span>
+        {{else}}<span class="muted">—</span>{{end}}</td>
+    <td>{{.Findings}}</td>
+    <td class="nowrap">{{.Mode}}{{if not .Posted}} <span class="muted">(not posted)</span>{{end}}</td>
+    <td class="num">{{money .CostUSD}}</td>
+    <td class="mono nowrap">{{.Models}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<div class="empty">No reviews recorded yet.</div>
+{{end}}
+</div>
+
+<h2>Repositories <span class="count">({{len .Repos}})</span></h2>
+<div class="table-wrap">
+{{if .Repos}}
+<table>
+  <thead><tr><th>Repository</th><th>Mode</th><th>Auto-merge</th><th>Issues</th></tr></thead>
+  <tbody>
+  {{range .Repos}}
+  <tr>
+    <td><a href="https://github.com/{{.Name}}/pulls" rel="noreferrer">{{.Name}}</a></td>
+    <td>{{if eq .Mode "live"}}<span class="pill ok">live</span>{{else}}<span class="pill neutral">{{.Mode}}</span>{{end}}</td>
+    <td>{{.AutoMerge}}</td>
+    <td>{{.Issues}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+{{else}}
+<div class="empty">No repositories configured.</div>
+{{end}}
+</div>
+
+<footer>Read-only. JSON at <a href="/api/status">/api/status</a>.</footer>
+{{end}}

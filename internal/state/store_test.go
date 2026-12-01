@@ -560,3 +560,69 @@ func TestPruneAttemptsKeepsWhatProtects(t *testing.T) {
 		t.Error("hard cutoff should prune a parked record")
 	}
 }
+
+func TestDecrementDailyCount(t *testing.T) {
+	s := newTestStore(t)
+	date := "2026-12-01"
+
+	if err := s.DecrementDailyCount(date); err != nil {
+		t.Fatalf("DecrementDailyCount on a missing row: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := s.IncrementDailyCount(date); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if err := s.DecrementDailyCount(date); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := s.GetDailyCount(date); n != 0 {
+		t.Errorf("count = %d, want 0 (never below zero)", n)
+	}
+}
+
+func TestFailingAttempts(t *testing.T) {
+	s := newTestStore(t)
+	mustBegin := func(repo string, pr int64, head string) {
+		t.Helper()
+		if err := s.BeginAttempt(repo, pr, head); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustBegin("o/r", 1, "a") // failed
+	if err := s.FinishAttempt("o/r", 1, "a", false, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	mustBegin("o/r", 2, "b") // succeeded
+	if err := s.FinishAttempt("o/r", 2, "b", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustBegin("o/r", 3, "c") // failed, but the PR is closed
+	if err := s.FinishAttempt("o/r", 3, "c", false, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordReview(ReviewRecord{Repo: "o/r", PRNumber: 3, PRTitle: "closed one", Mode: "live"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkPRClosed("o/r", 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordReview(ReviewRecord{Repo: "o/r", PRNumber: 1, PRTitle: "open one", Mode: "live"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.FailingAttempts(10)
+	if err != nil {
+		t.Fatalf("FailingAttempts: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d records, want 1: %+v", len(got), got)
+	}
+	r := got[0]
+	if r.PRNumber != 1 || r.HeadOID != "a" || r.Attempts != 1 || r.LastError != "boom" || r.PRTitle != "open one" {
+		t.Errorf("record = %+v", r)
+	}
+}

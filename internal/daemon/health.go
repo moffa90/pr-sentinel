@@ -17,6 +17,10 @@ type HealthStatus struct {
 	PID              int       `json:"pid"`
 	ScheduleActive   bool      `json:"schedule_active"`
 	NextWindowChange string    `json:"next_window_change,omitempty"`
+	// ClaudeAuthError is set while the claude CLI is refusing runs because it
+	// isn't logged in; ClaudeAuthErrorSince is when that was first seen.
+	ClaudeAuthError      string     `json:"claude_auth_error,omitempty"`
+	ClaudeAuthErrorSince *time.Time `json:"claude_auth_error_since,omitempty"`
 }
 
 // HealthPath returns the path to the health status file.

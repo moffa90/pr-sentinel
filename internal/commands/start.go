@@ -13,6 +13,7 @@ import (
 	"github.com/moffa90/pr-sentinel/internal/daemon"
 	"github.com/moffa90/pr-sentinel/internal/state"
 	"github.com/moffa90/pr-sentinel/internal/ui"
+	"github.com/moffa90/pr-sentinel/internal/web"
 	"github.com/spf13/cobra"
 )
 
@@ -114,12 +115,43 @@ func runStart(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	if cfg.Web.Enabled {
+		startStatusPage(ctx, cfg, store, !daemonMode)
+	}
+
 	err = daemon.RunDaemon(ctx, cfg, store, notify)
 	if errors.Is(err, context.Canceled) {
 		fmt.Println() // newline after ^C
 		return nil
 	}
 	return err
+}
+
+// startStatusPage serves the read-only status page in the background until
+// ctx is cancelled. A failure to serve (e.g. the port is taken) is logged and
+// leaves the daemon running: reviews matter more than the page.
+func startStatusPage(ctx context.Context, cfg config.Config, store *state.Store, announce bool) {
+	src := web.Sources{
+		Store: store,
+		// Follow config edits like the daemon's hot reload does; keep the last
+		// good config if the file is mid-edit or invalid.
+		Config: func() config.Config {
+			if fresh, err := config.Load(config.DefaultConfigPath()); err == nil {
+				return fresh
+			}
+			return cfg
+		},
+		Health:   daemon.ReadHealth,
+		Activity: daemon.Activity,
+	}
+	if announce {
+		fmt.Printf("  Status page: %s\n\n", ui.BrandStyle.Render("http://"+cfg.Web.Listen+"/"))
+	}
+	go func() {
+		if err := web.Serve(ctx, cfg.Web.Listen, web.NewHandler(src)); err != nil {
+			slog.Error("status page unavailable", "listen", cfg.Web.Listen, "error", err)
+		}
+	}()
 }
 
 func startDaemon() error {

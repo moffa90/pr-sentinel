@@ -252,19 +252,36 @@ func RunReviewWithModel(ctx context.Context, repoPath string, prompt string, glo
 			}
 		}
 
+		// With --output-format json the CLI reports its own failures (e.g.
+		// "Not logged in · Please run /login") in the envelope on stdout.
+		cliMsg := cliErrorMessage(outStr)
 		detail := err.Error()
+		if cliMsg != "" {
+			detail = fmt.Sprintf("%s: %s", detail, truncate(cliMsg, 200))
+		}
 		if errStr != "" {
-			detail = fmt.Sprintf("%s: %s", err.Error(), truncate(errStr, 200))
+			detail = fmt.Sprintf("%s: %s", detail, truncate(errStr, 200))
 		}
 		return ReviewResult{
 			Output:   outStr,
 			Duration: duration,
-			Error:    fmt.Errorf("claude exited with error: %s", detail),
+			Error:    cliError(detail, cliMsg, errStr),
 		}
 	}
 
 	// Parse the structured output from claude CLI JSON envelope
 	parsed, parseErr := ParseCLIOutput(outStr)
+	if parsed.IsError {
+		// The CLI flagged its own run as failed: its result is an error
+		// message, not a review, and must not be published as one.
+		return ReviewResult{
+			Output:   parsed.Raw,
+			Duration: duration,
+			CostUSD:  parsed.CostUSD,
+			Models:   parsed.Models,
+			Error:    cliError(truncate(parsed.Raw, 200), parsed.Raw, ""),
+		}
+	}
 	if parseErr != nil {
 		slog.Warn("failed to parse structured review, using raw output", "error", parseErr)
 	}
@@ -280,6 +297,16 @@ func RunReviewWithModel(ctx context.Context, repoPath string, prompt string, glo
 		CostUSD:  parsed.CostUSD,
 		Models:   parsed.Models,
 	}
+}
+
+// cliError builds the error for a run the claude CLI reported as failed,
+// wrapping ErrNotLoggedIn when the CLI's message (or stderr) says it isn't
+// authenticated.
+func cliError(detail, cliMsg, stderr string) error {
+	if IsAuthMessage(cliMsg) || IsAuthMessage(stderr) {
+		return fmt.Errorf("%w (%s): %s", ErrNotLoggedIn, LoginHint, detail)
+	}
+	return fmt.Errorf("claude exited with error: %s", detail)
 }
 
 // ModelMatches reports whether any used model ID corresponds to the requested

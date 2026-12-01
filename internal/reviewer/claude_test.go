@@ -21,6 +21,9 @@ const fakeEnvelope = `{"type":"result","subtype":"success","is_error":false,` +
 	`"structured_output":{"verdict":"approve","summary":"Looks fine.","findings":[]},` +
 	`"total_cost_usd":0.0123,"modelUsage":{"claude-opus-5-5":{}}}`
 
+const loggedOutEnvelope = `{"type":"result","subtype":"success","is_error":true,` +
+	`"result":"Not logged in · Please run /login","total_cost_usd":0,"terminal_reason":"api_error"}`
+
 func TestMain(m *testing.M) {
 	switch os.Getenv(fakeClaudeEnv) {
 	case "":
@@ -33,6 +36,16 @@ func TestMain(m *testing.M) {
 	case "fail":
 		fmt.Fprintln(os.Stderr, "Invalid API key - not authenticated")
 		os.Exit(1)
+	case "logged-out":
+		// What the real CLI prints with --output-format json when it has no
+		// credentials: the reason is on stdout, stderr is empty.
+		fmt.Println(loggedOutEnvelope)
+		os.Exit(1)
+	case "crash":
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}`)
+		os.Exit(1)
+	case "error-exit-zero":
+		fmt.Println(`{"type":"result","subtype":"success","is_error":true,"result":"API Error: overloaded"}`)
 	default:
 		fmt.Fprintln(os.Stderr, "unknown fake claude mode")
 		os.Exit(2)
@@ -520,5 +533,62 @@ func TestRunReview_CancelledWrapsContextCanceled(t *testing.T) {
 	rr := RunReview(ctx, t.TempDir(), "p", "", "", time.Minute)
 	if !errors.Is(rr.Error, context.Canceled) {
 		t.Fatalf("error = %v, want it to wrap context.Canceled", rr.Error)
+	}
+}
+
+func TestRunReview_LoggedOutIsErrNotLoggedIn(t *testing.T) {
+	useFakeClaude(t, "logged-out")
+
+	rr := RunReview(context.Background(), t.TempDir(), "p", "", "", 30*time.Second)
+	if !errors.Is(rr.Error, ErrNotLoggedIn) {
+		t.Fatalf("error = %v, want it to wrap ErrNotLoggedIn", rr.Error)
+	}
+	if !strings.Contains(rr.Error.Error(), "Not logged in") {
+		t.Errorf("error = %q, want it to carry the CLI's message from stdout", rr.Error)
+	}
+}
+
+func TestRunReview_NonZeroExitCarriesStdoutError(t *testing.T) {
+	useFakeClaude(t, "crash")
+
+	rr := RunReview(context.Background(), t.TempDir(), "p", "", "", 30*time.Second)
+	if rr.Error == nil || !strings.Contains(rr.Error.Error(), "boom") {
+		t.Fatalf("error = %v, want it to carry the CLI's message from stdout", rr.Error)
+	}
+	if errors.Is(rr.Error, ErrNotLoggedIn) {
+		t.Errorf("a non-auth failure must not be ErrNotLoggedIn: %v", rr.Error)
+	}
+}
+
+// A run the CLI flags as failed is an error even when it exits 0: its result
+// is an error message, and publishing it as a review would be wrong.
+func TestRunReview_IsErrorWithExitZeroIsAnError(t *testing.T) {
+	useFakeClaude(t, "error-exit-zero")
+
+	rr := RunReview(context.Background(), t.TempDir(), "p", "", "", 30*time.Second)
+	if rr.Error == nil || !strings.Contains(rr.Error.Error(), "overloaded") {
+		t.Fatalf("error = %v, want the CLI's error", rr.Error)
+	}
+	if rr.Review != nil {
+		t.Error("a failed run must not produce a review")
+	}
+}
+
+func TestIsAuthMessage(t *testing.T) {
+	tests := []struct {
+		msg  string
+		want bool
+	}{
+		{"Not logged in · Please run /login", true},
+		{"Invalid API key · Please run /login", true},
+		{"OAuth token has expired. Please obtain a new token or refresh your existing token.", true},
+		{`API Error: 401 {"type":"error","error":{"type":"authentication_error"}}`, true},
+		{"API Error: 529 overloaded", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		if got := IsAuthMessage(tt.msg); got != tt.want {
+			t.Errorf("IsAuthMessage(%q) = %v, want %v", tt.msg, got, tt.want)
+		}
 	}
 }

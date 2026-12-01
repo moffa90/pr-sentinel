@@ -326,6 +326,17 @@ func (s *Store) IncrementDailyCount(date string) error {
 	return err
 }
 
+// DecrementDailyCount undoes one IncrementDailyCount for date, for a run that
+// never reached the model (the claude CLI wasn't logged in) and so cost
+// nothing. It never goes below zero.
+func (s *Store) DecrementDailyCount(date string) error {
+	_, err := s.db.Exec(
+		`UPDATE daily_counts SET count = count - 1 WHERE date = ? AND count > 0`,
+		date,
+	)
+	return err
+}
+
 // DailyCost returns the total cost in USD for reviews on the given date.
 func (s *Store) DailyCost(date string) (float64, error) {
 	var cost sql.NullFloat64
@@ -625,6 +636,53 @@ func (s *Store) RevertAttempt(repo string, prNumber int64, headOID string) error
 		repo, prNumber, headOID,
 	)
 	return err
+}
+
+// AttemptRecord is an Attempt together with the head it belongs to.
+type AttemptRecord struct {
+	Repo     string
+	PRNumber int64
+	HeadOID  string
+	PRTitle  string // from the PR's latest stored review; "" if it was never reviewed
+	Attempt
+}
+
+// FailingAttempts returns heads whose latest run failed, most recent first,
+// skipping PRs the store has seen closed. These are the PRs the daemon is
+// backing off from or has parked.
+func (s *Store) FailingAttempts(limit int) ([]AttemptRecord, error) {
+	rows, err := s.db.Query(
+		`SELECT a.repo, a.pr_number, a.head_oid, a.attempts, a.last_attempt_at, a.last_error,
+		        COALESCE((SELECT r.pr_title FROM reviewed_prs r
+		                  WHERE r.repo = a.repo AND r.pr_number = a.pr_number
+		                  ORDER BY r.reviewed_at DESC LIMIT 1), '')
+		 FROM review_attempts a
+		 WHERE a.succeeded = 0 AND a.attempts > 0
+		   AND NOT EXISTS (SELECT 1 FROM reviewed_prs r
+		                   WHERE r.repo = a.repo AND r.pr_number = a.pr_number AND r.closed_at != '')
+		 ORDER BY a.last_attempt_at DESC
+		 LIMIT ?`,
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []AttemptRecord
+	for rows.Next() {
+		var r AttemptRecord
+		var last string
+		if err := rows.Scan(&r.Repo, &r.PRNumber, &r.HeadOID, &r.Attempts, &last, &r.LastError, &r.PRTitle); err != nil {
+			return nil, err
+		}
+		r.LastAttemptAt, err = time.Parse(time.RFC3339, last)
+		if err != nil {
+			return nil, fmt.Errorf("parsing last_attempt_at %q for %s#%d: %w", last, r.Repo, r.PRNumber, err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // PruneAttempts deletes attempt records not touched since cutoff that no

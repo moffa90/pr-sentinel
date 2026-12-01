@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/moffa90/pr-sentinel/internal/activity"
 	"github.com/moffa90/pr-sentinel/internal/config"
 	"github.com/moffa90/pr-sentinel/internal/github"
 	"github.com/moffa90/pr-sentinel/internal/notifier"
@@ -44,7 +47,20 @@ type PollResult struct {
 	DryRun   int
 	Skipped  int
 	Errors   int
+	// AuthError is the first review error this cycle that wraps
+	// reviewer.ErrNotLoggedIn; nil when the claude CLI was never refused.
+	AuthError error
+	// LoggedIn is true when at least one claude run this cycle got past
+	// authentication (it succeeded or failed for another reason).
+	LoggedIn bool
 }
+
+// Activity receives what the daemon is doing, for the live status page.
+var Activity = activity.New(activity.DefaultMaxEvents)
+
+// runReview runs the model for one PR. A variable so tests can stand in for
+// the claude CLI.
+var runReview = reviewer.RunReviewWithModel
 
 // PollOptionsFromConfig derives PollOptions from a Config.
 func PollOptionsFromConfig(cfg config.Config) PollOptions {
@@ -105,12 +121,18 @@ type reviewWork struct {
 	pr       github.PullRequest
 	prompt   string
 	repoPath string
+	kind     string // "review" or "follow-up", for the activity feed
 }
 
 // reviewOutcome holds the result of a single review execution.
 type reviewOutcome struct {
 	work   reviewWork
 	result reviewer.ReviewResult
+	// skipped is set when the run never started because an earlier run this
+	// cycle found the claude CLI logged out.
+	skipped bool
+	// day is the daily_counts date the run was counted under.
+	day string
 }
 
 // RunPollCycle iterates configured repos, fetches open PRs, runs reviews,
@@ -131,6 +153,12 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 	var result PollResult
 	cycleCount := 0
 
+	Activity.CycleStarted()
+	defer func() {
+		Activity.Queued(0)
+		Activity.CycleFinished(fmt.Sprintf("%d reviewed, %d skipped, %d errors", result.Reviewed, result.Skipped, result.Errors))
+	}()
+
 	now := time.Now()
 	if err := store.PruneAttempts(now.Add(-attemptRetention), now.Add(-attemptHardRetention), maxAttemptsPerHead); err != nil {
 		slog.Warn("failed to prune old review attempts", "error", err)
@@ -144,10 +172,12 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 		}
 
 		slog.Info("polling repo", "repo", repo.Name, "mode", repo.Mode)
+		Activity.PollingRepo(repo.Name)
 
 		prs, followUpCandidates, err := fetcher.FetchOpenPRs(repo.Name, opts.GitHubUser, repo.ReviewOwnPRs)
 		if err != nil {
 			slog.Error("failed to fetch PRs", "repo", repo.Name, "error", err)
+			Activity.Add(activity.LevelError, repo.Name, 0, "fetching PRs failed: "+err.Error())
 			result.Errors++
 			continue
 		}
@@ -288,11 +318,16 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 					"reviewed", plan.prevOID, "head", pr.HeadOID)
 			}
 
+			kind := "review"
+			if plan.kind != planNew {
+				kind = "follow-up"
+			}
 			work = append(work, reviewWork{
 				repo:     repo,
 				pr:       pr,
 				prompt:   prompt,
 				repoPath: config.ExpandPath(repo.Path),
+				kind:     kind,
 			})
 
 			cycleCount++
@@ -317,6 +352,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 	}
 
 	slog.Info("starting reviews", "count", len(work), "parallel", opts.MaxParallelReviews)
+	Activity.Queued(len(work))
 
 	// Phase 2: Execute reviews in parallel
 	parallel := opts.MaxParallelReviews
@@ -326,6 +362,9 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 	sem := make(chan struct{}, parallel)
 	outcomes := make(chan reviewOutcome, len(work))
 	var wg sync.WaitGroup
+	// Once one run finds the CLI logged out, every later one would fail the
+	// same way; runs that haven't started yet are skipped.
+	var loggedOut atomic.Bool
 
 	for _, w := range work {
 		if ctx.Err() != nil {
@@ -341,18 +380,29 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			}
 			defer func() { <-sem }() // release
 
+			if loggedOut.Load() {
+				outcomes <- reviewOutcome{work: w, skipped: true}
+				return
+			}
+
 			// Record the attempt and count it against the daily budget before
 			// the model runs: a timeout or crash costs money too.
+			day := time.Now().UTC().Format("2006-01-02")
 			if err := store.BeginAttempt(w.repo.Name, w.pr.Number, w.pr.HeadOID); err != nil {
 				slog.Error("failed to record review attempt", "repo", w.repo.Name, "pr", w.pr.Number, "error", err)
 			}
-			if err := store.IncrementDailyCount(time.Now().UTC().Format("2006-01-02")); err != nil {
+			if err := store.IncrementDailyCount(day); err != nil {
 				slog.Error("failed to increment daily count", "error", err)
 			}
 
 			slog.Info("reviewing PR", "repo", w.repo.Name, "pr", w.pr.Number, "title", w.pr.Title)
 			slog.Debug("starting review subprocess", "repo", w.repo.Name, "pr", w.pr.Number, "repoPath", w.repoPath)
-			rr := reviewer.RunReviewWithModel(ctx, w.repoPath, w.prompt, opts.ReviewInstructions, w.repo.ReviewInstructions, opts.ReviewTimeout, opts.Model)
+			Activity.ReviewStarted(activity.Run{Repo: w.repo.Name, PRNumber: w.pr.Number, Title: w.pr.Title, Kind: w.kind})
+			rr := runReview(ctx, w.repoPath, w.prompt, opts.ReviewInstructions, w.repo.ReviewInstructions, opts.ReviewTimeout, opts.Model)
+			Activity.ReviewEnded(w.repo.Name, w.pr.Number)
+			if errors.Is(rr.Error, reviewer.ErrNotLoggedIn) {
+				loggedOut.Store(true)
+			}
 			switch {
 			case rr.Error != nil:
 				slog.Info("review complete", "repo", w.repo.Name, "pr", w.pr.Number, "duration", rr.Duration.Round(time.Second))
@@ -361,7 +411,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			default:
 				slog.Info("review complete", "repo", w.repo.Name, "pr", w.pr.Number, "duration", rr.Duration.Round(time.Second), "cost_usd", rr.CostUSD, "models", strings.Join(rr.Models, ","))
 			}
-			outcomes <- reviewOutcome{work: w, result: rr}
+			outcomes <- reviewOutcome{work: w, result: rr, day: day}
 		}(w)
 	}
 
@@ -373,8 +423,34 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 
 	// Phase 3: Process outcomes sequentially
 	for o := range outcomes {
+		if o.skipped {
+			slog.Debug("claude CLI is not logged in, not starting review", "repo", o.work.repo.Name, "pr", o.work.pr.Number)
+			result.Skipped++
+			continue
+		}
+		if errors.Is(o.result.Error, reviewer.ErrNotLoggedIn) {
+			// The CLI refused before any model ran: nothing was spent and
+			// nothing was learned about the PR, so neither the budget nor the
+			// PR's attempt count should move. The daemon logs and notifies
+			// once per outage (RunDaemon), not once per PR.
+			slog.Debug("review refused, claude CLI not logged in", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", o.result.Error)
+			if result.AuthError == nil {
+				result.AuthError = o.result.Error
+				Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "claude CLI is not logged in; reviews paused")
+			}
+			settleAttempt(store, o.work, o.result.Error)
+			if err := store.DecrementDailyCount(o.day); err != nil {
+				slog.Error("failed to refund daily count", "error", err)
+			}
+			result.Errors++
+			continue
+		}
+		if !errors.Is(o.result.Error, context.Canceled) {
+			result.LoggedIn = true
+		}
 		if o.result.Error != nil {
 			slog.Error("review failed", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", o.result.Error)
+			Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "review failed: "+o.result.Error.Error())
 			settleAttempt(store, o.work, o.result.Error)
 			result.Errors++
 			continue
@@ -383,11 +459,13 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 		po, err := ProcessReview(store, notify, opts, o.work.repo, o.work.pr, o.result)
 		if err != nil {
 			slog.Error("failed to publish review", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", err)
+			Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "publishing failed: "+err.Error())
 			finishAttempt(store, o.work, err)
 			result.Errors++
 			continue
 		}
 		finishAttempt(store, o.work, nil)
+		Activity.Add(activity.LevelOK, o.work.repo.Name, o.work.pr.Number, outcomeMessage(o, po.Posted))
 		if po.Posted {
 			result.Posted++
 		} else {
@@ -405,6 +483,19 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 	)
 
 	return result
+}
+
+// outcomeMessage summarises a published review for the activity feed.
+func outcomeMessage(o reviewOutcome, posted bool) string {
+	verb := "reviewed (dry-run)"
+	if posted {
+		verb = "posted review"
+	}
+	msg := verb
+	if r := o.result.Review; r != nil {
+		msg += fmt.Sprintf(": %s, %s", r.Verdict, r.FindingsSummary())
+	}
+	return msg + fmt.Sprintf(" · %s · $%.2f", o.result.Duration.Round(time.Second), o.result.CostUSD)
 }
 
 // detectClosedPRs checks if any tracked PRs in the DB are no longer open.
@@ -466,6 +557,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 
 	cycleCount := 0
 	wasOutsideSchedule := false
+	var auth authTracker
 
 	runCycle := func() {
 		// Schedule guard: skip cycle if outside configured window
@@ -474,6 +566,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 			if !cfg.Schedule.IsActive(now) {
 				next := cfg.Schedule.NextWindowOpen(now)
 				if !wasOutsideSchedule {
+					Activity.Add(activity.LevelInfo, "", 0, "schedule window closed, polling paused")
 					if !next.IsZero() {
 						slog.Info("schedule window closed, pausing", "next_open", next.Format("Mon 15:04 MST"))
 					} else {
@@ -488,14 +581,14 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 				if !next.IsZero() {
 					nextChange = next.Format(time.RFC3339)
 				}
-				if err := WriteHealth(HealthStatus{
+				if err := WriteHealth(auth.annotate(HealthStatus{
 					LastPoll:         time.Now().UTC(),
 					CycleCount:       cycleCount,
 					LastErrors:       0,
 					PID:              os.Getpid(),
 					ScheduleActive:   false,
 					NextWindowChange: nextChange,
-				}); err != nil {
+				})); err != nil {
 					slog.Error("failed to write health file", "error", err)
 				}
 				return
@@ -503,6 +596,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 
 			if wasOutsideSchedule {
 				slog.Info("schedule window open, resuming polls")
+				Activity.Add(activity.LevelInfo, "", 0, "schedule window open, polling resumed")
 				wasOutsideSchedule = false
 			}
 		}
@@ -518,23 +612,27 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 
 		result := RunPollCycle(ctx, cfg, store, notify)
 		cycleCount++
+		auth.observe(result, notify, time.Now())
 
-		if err := WriteHealth(HealthStatus{
+		if err := WriteHealth(auth.annotate(HealthStatus{
 			LastPoll:       time.Now().UTC(),
 			CycleCount:     cycleCount,
 			LastErrors:     result.Errors,
 			PID:            os.Getpid(),
 			ScheduleActive: true,
-		}); err != nil {
+		})); err != nil {
 			slog.Error("failed to write health file", "error", err)
 		}
 	}
+
+	Activity.Add(activity.LevelInfo, "", 0, "daemon started")
 
 	// Run immediately on start.
 	runCycle()
 
 	ticker := time.NewTicker(cfg.PollInterval)
 	defer ticker.Stop()
+	Activity.NextPollAt(time.Now().Add(cfg.PollInterval))
 
 	for {
 		select {
@@ -543,6 +641,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 			return ctx.Err()
 		case <-ticker.C:
 			runCycle()
+			Activity.NextPollAt(time.Now().Add(cfg.PollInterval))
 		}
 	}
 }
@@ -568,11 +667,12 @@ func BuildNotifier(cfg config.Config) *notifier.Dispatcher {
 }
 
 // settleAttempt records a run that failed. A run cancelled by daemon shutdown
-// (the reviewer wraps context.Canceled) says nothing about the PR: it stays
-// counted in the daily budget but is reverted from the attempt count, so
-// restarts can't park a PR. Any other failure counts toward parking.
+// (the reviewer wraps context.Canceled) or refused because the claude CLI
+// isn't logged in (reviewer.ErrNotLoggedIn) says nothing about the PR: it is
+// reverted from the attempt count, so restarts and expired logins can't park
+// a PR. Any other failure counts toward parking.
 func settleAttempt(store *state.Store, w reviewWork, runErr error) {
-	if errors.Is(runErr, context.Canceled) {
+	if errors.Is(runErr, context.Canceled) || errors.Is(runErr, reviewer.ErrNotLoggedIn) {
 		if err := store.RevertAttempt(w.repo.Name, w.pr.Number, w.pr.HeadOID); err != nil {
 			slog.Error("failed to revert interrupted attempt", "repo", w.repo.Name, "pr", w.pr.Number, "error", err)
 		}

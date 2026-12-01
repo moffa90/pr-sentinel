@@ -254,3 +254,27 @@ func TestPayloadsIncludeIssue(t *testing.T) {
 		t.Error("slack payload should omit empty issue status")
 	}
 }
+
+func TestAlertEventRendering(t *testing.T) {
+	e := NewAlertEvent("Claude CLI is not logged in.")
+	if e.Mode != ModeAlert || e.Timestamp == "" {
+		t.Fatalf("event = %+v", e)
+	}
+
+	if got := buildSlackPayload(e).Text; !strings.Contains(got, "not logged in") || strings.Contains(got, "PR:") {
+		t.Errorf("slack text = %q, want the alert and no PR fields", got)
+	}
+
+	body, subtitle := macOSText(e)
+	if body != e.Alert || subtitle == "" {
+		t.Errorf("macOS body=%q subtitle=%q", body, subtitle)
+	}
+
+	raw, err := json.Marshal(buildTeamsPayload(e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "not logged in") || strings.Contains(string(raw), "View Pull Request") {
+		t.Errorf("teams payload = %s", raw)
+	}
+}

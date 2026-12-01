@@ -47,3 +47,15 @@ func attemptGate(a state.Attempt, found bool, now time.Time) (bool, string) {
 	}
 	return true, ""
 }
+
+// DescribeAttempt says, for a head whose last run failed, what the daemon will
+// do next: retry next cycle, wait out a backoff, or stay parked.
+func DescribeAttempt(a state.Attempt, now time.Time) string {
+	if ok, why := attemptGate(a, true, now); !ok {
+		return why
+	}
+	return "retrying next cycle"
+}
+
+// MaxAttemptsPerHead is how many failed runs park a head.
+const MaxAttemptsPerHead = maxAttemptsPerHead

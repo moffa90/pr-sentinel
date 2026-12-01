@@ -20,7 +20,23 @@ type Event struct {
 	Summary         string `json:"summary,omitempty"`
 	AutoMerge       string `json:"auto_merge,omitempty"`
 	Issue           string `json:"issue,omitempty"`
-	Timestamp       string `json:"timestamp"`
+	// Alert is set on an operational alert about pr-sentinel itself (e.g. the
+	// claude CLI is logged out) rather than a PR review; the PR fields are
+	// then empty.
+	Alert     string `json:"alert,omitempty"`
+	Timestamp string `json:"timestamp"`
+}
+
+// ModeAlert is the Mode of an operational alert event.
+const ModeAlert = "alert"
+
+// NewAlertEvent creates an operational alert with the current timestamp.
+func NewAlertEvent(message string) Event {
+	return Event{
+		Mode:      ModeAlert,
+		Alert:     message,
+		Timestamp: time.Now().UTC().Format(time.RFC3339),
+	}
 }
 
 // NewEvent creates an Event with the current timestamp.

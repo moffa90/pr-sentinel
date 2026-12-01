@@ -118,6 +118,7 @@ type ParseResult struct {
 	Raw     string
 	CostUSD float64
 	Models  []string
+	IsError bool // the CLI flagged the run as failed; Raw holds its error message
 }
 
 func ParseCLIOutput(data string) (ParseResult, error) {
@@ -129,7 +130,7 @@ func ParseCLIOutput(data string) (ParseResult, error) {
 	}
 
 	if env.IsError {
-		return ParseResult{Raw: env.Result, CostUSD: env.CostUSD, Models: env.models()}, fmt.Errorf("claude returned error (%s): %s", env.Subtype, env.Result)
+		return ParseResult{Raw: env.Result, CostUSD: env.CostUSD, Models: env.models(), IsError: true}, fmt.Errorf("claude returned error (%s): %s", env.Subtype, env.Result)
 	}
 
 	// Prefer structured_output field (populated when --json-schema is used)
