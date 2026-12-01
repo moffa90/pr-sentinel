@@ -53,3 +53,11 @@ func TestBuildCharts(t *testing.T) {
 		}
 	}
 }
+
+func TestShortDuration(t *testing.T) {
+	for sec, want := range map[int]string{45: "45s", 600: "10m", 900: "15m", 3600: "1h", 5400: "1h30m"} {
+		if got := shortDuration(sec); got != want {
+			t.Errorf("shortDuration(%d) = %q, want %q", sec, got, want)
+		}
+	}
+}

@@ -713,3 +713,51 @@ func TestRepoLastReviewed(t *testing.T) {
 		t.Errorf("last reviewed = %v, want %v", got["o/a"], want)
 	}
 }
+
+// A run that finishes after its record was cleared (the dashboard's Unpark
+// while it was in flight) is still recorded.
+func TestFinishAttemptAfterClear(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.BeginAttempt("o/r", 1, "h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClearAttempt("o/r", 1, "h"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishAttempt("o/r", 1, "h", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if a, found, _ := s.GetAttempt("o/r", 1, "h"); !found || !a.Succeeded {
+		t.Errorf("attempt = %+v found=%v, want the success recorded", a, found)
+	}
+}
+
+func TestFailingAttemptsSkipsSupersededHeads(t *testing.T) {
+	s := newTestStore(t)
+	fail := func(pr int64, head, at string) {
+		t.Helper()
+		if err := s.BeginAttempt("o/r", pr, head); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishAttempt("o/r", pr, head, false, "boom"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE review_attempts SET last_attempt_at = ? WHERE pr_number = ? AND head_oid = ?`, at, pr, head); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail(1, "old", "2026-11-01T10:00:00Z") // superseded by a newer head
+	fail(1, "new", "2026-11-02T10:00:00Z")
+	fail(2, "x", "2026-11-01T10:00:00Z") // superseded by a later review
+	if err := s.RecordReview(ReviewRecord{Repo: "o/r", PRNumber: 2, Mode: "live", ReviewedAt: time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.FailingAttempts(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].PRNumber != 1 || got[0].HeadOID != "new" {
+		t.Errorf("got %+v, want only PR 1 at the new head", got)
+	}
+}

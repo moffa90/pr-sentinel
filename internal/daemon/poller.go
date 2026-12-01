@@ -711,6 +711,10 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 			return ctx.Err()
 		case <-ticker.C:
 			runCycle(false)
+			// A cycle longer than the interval would leave a tick pending and
+			// start the next one at once; restart the interval from now so the
+			// page's "next check" countdown is right.
+			ticker.Reset(cfg.PollInterval)
 			Activity.NextPollAt(time.Now().Add(cfg.PollInterval))
 		case <-pollNow:
 			slog.Info("poll requested from the status page")

@@ -38,28 +38,40 @@ func attemptGate(a state.Attempt, found bool, now time.Time) (bool, string) {
 	if a.Attempts < 1 {
 		return true, "" // a record with no attempts counts as never tried
 	}
-	if a.Attempts >= maxAttemptsPerHead {
+	next, parked := nextAttemptAt(a)
+	if parked {
 		return false, fmt.Sprintf("parked after %d failed attempts", a.Attempts)
 	}
-	wait := attemptBackoff << (a.Attempts - 1)
-	if next := a.LastAttemptAt.Add(wait); now.Before(next) {
+	if now.Before(next) {
 		return false, fmt.Sprintf("backing off until %s", next.Format(time.RFC3339))
 	}
 	return true, ""
+}
+
+// nextAttemptAt is the retry schedule for a head with failed runs: when the
+// next run is allowed, or parked once it has failed maxAttemptsPerHead times.
+// attemptGate and DescribeAttempt both use it, so the dashboard can't drift
+// from what the daemon does.
+func nextAttemptAt(a state.Attempt) (next time.Time, parked bool) {
+	if a.Attempts < 1 {
+		return time.Time{}, false
+	}
+	if a.Attempts >= maxAttemptsPerHead {
+		return time.Time{}, true
+	}
+	return a.LastAttemptAt.Add(attemptBackoff << (a.Attempts - 1)), false
 }
 
 // DescribeAttempt says, for a head whose last run failed, what the daemon will
 // do next, in words for the dashboard: retry on the next cycle, wait out a
 // backoff, or stay parked.
 func DescribeAttempt(a state.Attempt, now time.Time) string {
+	next, parked := nextAttemptAt(a)
 	switch {
-	case a.Attempts >= maxAttemptsPerHead:
+	case parked:
 		return "parked until the PR changes or is unparked"
-	case a.Attempts >= 1:
-		next := a.LastAttemptAt.Add(attemptBackoff << (a.Attempts - 1))
-		if now.Before(next) {
-			return "next try at " + next.Local().Format("15:04")
-		}
+	case now.Before(next):
+		return "next try at " + next.Local().Format("15:04")
 	}
 	return "retrying on the next cycle"
 }

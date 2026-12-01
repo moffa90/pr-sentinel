@@ -42,8 +42,11 @@ func hashBytes(b []byte) string {
 //
 //   - It refuses with ErrConfigChanged if the file's hash isn't expectHash.
 //   - It validates the whole config before writing.
-//   - It edits the YAML document in place, so comments, key order and every
-//     repo entry the edit didn't change are kept as they were.
+//   - It edits the YAML document in place, so comments, key order and the
+//     content of every repo entry the edit didn't change are kept. The file is
+//     re-encoded with 4-space indentation (what Save writes), so a hand-written
+//     file indented differently is re-indented, and an edited repo is written
+//     out with all its fields.
 //   - It keeps the previous file as config.yaml.bak-web and replaces the
 //     file atomically (temp file + rename), with mode 0600.
 //

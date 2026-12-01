@@ -38,7 +38,7 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 	"hms":     func(t time.Time) string { return t.Local().Format("15:04:05") },
 	"rfc":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"prurl":   prURL,
-	"mins":    func(sec int) string { return (time.Duration(sec) * time.Second).String() },
+	"mins":    shortDuration,
 	"kindLabel": func(k string) string {
 		if k == "follow-up" {
 			return "Follow-up"
@@ -228,6 +228,22 @@ func Serve(ctx context.Context, addr string, h http.Handler) error {
 		return fmt.Errorf("status page server: %w", err)
 	}
 	return nil
+}
+
+// shortDuration renders seconds as "45s", "15m" or "1h30m".
+func shortDuration(sec int) string {
+	d := time.Duration(sec) * time.Second
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", sec)
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	h, m := int(d.Hours()), int(d.Minutes())%60
+	if m == 0 {
+		return fmt.Sprintf("%dh", h)
+	}
+	return fmt.Sprintf("%dh%dm", h, m)
 }
 
 // ago renders the time since t, coarsely ("45s", "12m", "3h", "2d").

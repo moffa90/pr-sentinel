@@ -603,18 +603,25 @@ func (s *Store) BeginAttempt(repo string, prNumber int64, headOID string) error 
 // from when the run failed, not from when it started (a timeout can take as
 // long as the backoff itself).
 func (s *Store) FinishAttempt(repo string, prNumber int64, headOID string, success bool, errMsg string) error {
+	// An upsert, not an UPDATE: the dashboard can clear a head's record
+	// (ClearAttempt) while a run on it is in flight, and a success must still
+	// be recorded so the head is never paid for again.
+	now := time.Now().UTC().Format(time.RFC3339)
 	if success {
 		_, err := s.db.Exec(
-			`UPDATE review_attempts SET succeeded = 1, last_error = ''
-			 WHERE repo = ? AND pr_number = ? AND head_oid = ?`,
-			repo, prNumber, headOID,
+			`INSERT INTO review_attempts (repo, pr_number, head_oid, attempts, succeeded, last_attempt_at, last_error)
+			 VALUES (?, ?, ?, 1, 1, ?, '')
+			 ON CONFLICT(repo, pr_number, head_oid) DO UPDATE SET succeeded = 1, last_error = ''`,
+			repo, prNumber, headOID, now,
 		)
 		return err
 	}
 	_, err := s.db.Exec(
-		`UPDATE review_attempts SET succeeded = 0, last_error = ?, last_attempt_at = ?
-		 WHERE repo = ? AND pr_number = ? AND head_oid = ?`,
-		errMsg, time.Now().UTC().Format(time.RFC3339), repo, prNumber, headOID,
+		`INSERT INTO review_attempts (repo, pr_number, head_oid, attempts, succeeded, last_attempt_at, last_error)
+		 VALUES (?, ?, ?, 1, 0, ?, ?)
+		 ON CONFLICT(repo, pr_number, head_oid) DO UPDATE SET
+		   succeeded = 0, last_error = excluded.last_error, last_attempt_at = excluded.last_attempt_at`,
+		repo, prNumber, headOID, now, errMsg,
 	)
 	return err
 }
@@ -752,9 +759,10 @@ type AttemptRecord struct {
 	Attempt
 }
 
-// FailingAttempts returns heads whose latest run failed, most recent first,
-// skipping PRs the store has seen closed. A first run still in progress has
-// no error yet and isn't listed. These are the PRs the daemon is
+// FailingAttempts returns heads whose latest run failed, most recent first.
+// It skips PRs the store has seen closed, and heads superseded by a newer
+// attempt on another head or a newer review of the PR (the PR moved on). A
+// first run still in progress has no error yet and isn't listed. These are the PRs the daemon is
 // backing off from or has parked.
 func (s *Store) FailingAttempts(limit int) ([]AttemptRecord, error) {
 	rows, err := s.db.Query(
@@ -764,6 +772,11 @@ func (s *Store) FailingAttempts(limit int) ([]AttemptRecord, error) {
 		                  ORDER BY r.reviewed_at DESC LIMIT 1), '')
 		 FROM review_attempts a
 		 WHERE a.succeeded = 0 AND a.attempts > 0 AND a.last_error != ''
+		   AND NOT EXISTS (SELECT 1 FROM review_attempts n
+		                   WHERE n.repo = a.repo AND n.pr_number = a.pr_number
+		                     AND n.head_oid != a.head_oid AND n.last_attempt_at > a.last_attempt_at)
+		   AND NOT EXISTS (SELECT 1 FROM reviewed_prs r
+		                   WHERE r.repo = a.repo AND r.pr_number = a.pr_number AND r.reviewed_at > a.last_attempt_at)
 		   AND NOT EXISTS (SELECT 1 FROM reviewed_prs r
 		                   WHERE r.repo = a.repo AND r.pr_number = a.pr_number AND r.closed_at != '')
 		 ORDER BY a.last_attempt_at DESC
