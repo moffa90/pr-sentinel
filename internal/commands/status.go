@@ -6,6 +6,7 @@ import (
 
 	"github.com/moffa90/pr-sentinel/internal/config"
 	"github.com/moffa90/pr-sentinel/internal/daemon"
+	"github.com/moffa90/pr-sentinel/internal/reviewer"
 	"github.com/moffa90/pr-sentinel/internal/state"
 	"github.com/moffa90/pr-sentinel/internal/ui"
 	"github.com/spf13/cobra"
@@ -32,6 +33,11 @@ func runStatus(cmd *cobra.Command, args []string) error {
 			age := time.Since(health.LastPoll).Round(time.Second)
 			fmt.Printf("  Last poll: %s ago  |  Cycles: %d  |  Last errors: %d\n",
 				age, health.CycleCount, health.LastErrors)
+			if health.ClaudeAuthError != "" {
+				fmt.Printf("%s Claude CLI: %s — %s\n", ui.IconCross,
+					ui.ErrorStyle.Render("not logged in, reviews paused"),
+					reviewer.LoginHint)
+			}
 		}
 	} else {
 		fmt.Printf("%s Daemon: %s\n", ui.IconDot, ui.MutedStyle.Render("not running"))

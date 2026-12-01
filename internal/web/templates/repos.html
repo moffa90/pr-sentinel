@@ -1,0 +1,122 @@
+{{define "repo-form"}}
+<form class="editor" hx-post="/repos/save" hx-target="#editor-body" hx-swap="innerHTML">
+  <div class="editor-h">
+    <h2 id="editor-title">{{if .New}}Add {{.Repo.Name}}{{else}}Edit {{.Repo.Name}}{{end}}</h2>
+    <button type="button" class="btn ghost" data-close aria-label="Close">✕</button>
+  </div>
+
+  {{if .Problems}}
+  <div class="banner bad" role="alert"><span class="ic" aria-hidden="true">✕</span>
+    <div>{{range .Problems}}<div>{{.}}</div>{{end}}</div></div>
+  {{end}}
+
+  <input type="hidden" name="hash" value="{{.Hash}}">
+  <input type="hidden" name="new" value="{{if .New}}1{{end}}">
+  <input type="hidden" name="webhook_set" value="{{if .Webhook}}1{{end}}">
+
+  <fieldset>
+    <legend>Repository</legend>
+    <label>Name <span class="sub">In owner/repo form.</span>
+      <input name="name" value="{{.Repo.Name}}" required pattern="[^/\s]+/[^/\s]+" {{if not .New}}readonly{{end}} autocomplete="off"></label>
+    <label>Local clone <span class="sub">The daemon runs Claude here, so its origin must be this repository.</span>
+      <input name="path" value="{{.Repo.Path}}" required autocomplete="off" spellcheck="false"></label>
+    <div class="row">
+      <label>Mode
+        <select name="mode">
+          <option value="dry-run"{{if ne .Repo.Mode "live"}} selected{{end}}>Dry run (save reviews locally)</option>
+          <option value="live"{{if eq .Repo.Mode "live"}} selected{{end}}>Live (post reviews on GitHub)</option>
+        </select></label>
+      <label class="check"><input type="checkbox" name="review_own_prs"{{if .Repo.ReviewOwnPRs}} checked{{end}}> Review my own PRs</label>
+    </div>
+    <label>Review instructions <span class="sub">Added to the global instructions for this repository.</span>
+      <textarea name="review_instructions" rows="4">{{.Repo.ReviewInstructions}}</textarea></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Auto-merge <span class="sub">Merges approved PRs with no HIGH or MEDIUM findings. Live mode only.</span></legend>
+    <div class="row">
+      <label class="check"><input type="checkbox" name="automerge_enabled"{{if .Repo.AutoMerge.Enabled}} checked{{end}}> Enabled</label>
+      <label>Strategy
+        <select name="automerge_strategy">
+          <option value=""{{if eq .Repo.AutoMerge.Strategy ""}} selected{{end}}>—</option>
+          <option value="squash"{{if eq .Repo.AutoMerge.Strategy "squash"}} selected{{end}}>Squash</option>
+          <option value="merge"{{if eq .Repo.AutoMerge.Strategy "merge"}} selected{{end}}>Merge</option>
+          <option value="rebase"{{if eq .Repo.AutoMerge.Strategy "rebase"}} selected{{end}}>Rebase</option>
+        </select></label>
+      <label class="check"><input type="checkbox" name="automerge_delete_branch"{{if .Repo.AutoMerge.DeleteBranch}} checked{{end}}> Delete branch</label>
+    </div>
+    <label>Required label <span class="sub">Optional. Only PRs with this label are merged.</span>
+      <input name="automerge_require_label" value="{{.Repo.AutoMerge.RequireLabel}}" autocomplete="off"></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Issues <span class="sub">Opens an issue for findings left on approved PRs.</span></legend>
+    <div class="row">
+      <label class="check"><input type="checkbox" name="issues_enabled"{{if .Repo.Issues.Enabled}} checked{{end}}> Enabled</label>
+      <label>Minimum severity
+        <select name="issues_min_severity">
+          {{$sev := .Repo.Issues.MinSeverity}}
+          <option value="HIGH"{{if or (eq $sev "HIGH") (eq $sev "")}} selected{{end}}>HIGH</option>
+          <option value="MEDIUM"{{if eq $sev "MEDIUM"}} selected{{end}}>MEDIUM</option>
+          <option value="LOW"{{if eq $sev "LOW"}} selected{{end}}>LOW</option>
+        </select></label>
+    </div>
+    <label>Labels <span class="sub">Comma-separated. Missing labels are created in the repository.</span>
+      <input name="issues_labels" value="{{.Labels}}" autocomplete="off"></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Teams webhook <span class="sub">Overrides the global webhook for this repository.</span></legend>
+    {{if .Webhook}}
+    <div class="row">
+      <label class="check"><input type="radio" name="webhook_action" value="keep" checked> Keep the current webhook</label>
+      <label class="check"><input type="radio" name="webhook_action" value="replace"> Replace</label>
+      <label class="check"><input type="radio" name="webhook_action" value="clear"> Remove</label>
+    </div>
+    {{else}}<input type="hidden" name="webhook_action" value="replace">{{end}}
+    <label>{{if .Webhook}}New webhook URL{{else}}Webhook URL <span class="sub">Optional.</span>{{end}}
+      <input name="webhook_url" type="url" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
+    <div class="sub">The saved URL is never shown here.</div>
+  </fieldset>
+
+  <div class="editor-actions">
+    {{if not .New}}
+    <button type="button" class="btn danger" hx-post="/repos/remove" hx-target="#editor-body" hx-include="[name=name], [name=hash]"
+            hx-confirm="Stop reviewing {{.Repo.Name}}? It's removed from the config; its review history is kept.">Remove</button>
+    {{end}}
+    <span style="flex: 1"></span>
+    <button type="button" class="btn" data-close>Cancel</button>
+    <button type="submit" class="btn primary">{{if .New}}Add repository{{else}}Save changes{{end}}</button>
+  </div>
+</form>
+{{end}}
+
+{{define "repo-add"}}
+<div class="editor">
+  <div class="editor-h">
+    <h2 id="editor-title">Add a repository</h2>
+    <button type="button" class="btn ghost" data-close aria-label="Close">✕</button>
+  </div>
+  <p class="sub">Local clones in <code>{{.ReposDir}}</code> that aren't configured yet. To add another repository, clone it there first. New repositories start in dry run.</p>
+  {{if .Problem}}<div class="banner warn"><span class="ic" aria-hidden="true">!</span><div>{{.Problem}}</div></div>{{end}}
+  {{if .Repos}}
+  <ul class="pick">
+    {{range .Repos}}
+    <li>
+      <div><strong>{{.Name}}</strong><div class="sub mono">{{.Path}}</div></div>
+      <form hx-get="/repos/form" hx-target="#editor-body" style="margin: 0;">
+        <input type="hidden" name="new" value="1"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="path" value="{{.Path}}">
+        <button type="submit" class="btn">Set up</button>
+      </form>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <div class="empty">Every clone in {{.ReposDir}} is already configured.</div>
+  {{end}}
+</div>
+{{end}}
+
+{{define "repo-saved"}}
+<div class="editor"><p role="status">✓ Saved {{.}}. The daemon applies the change on its next cycle.</p></div>
+{{end}}

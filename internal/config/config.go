@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,7 @@ const (
 	DefaultDisclosureText     = "> AI-assisted review by [pr-sentinel](https://github.com/moffa90/pr-sentinel)"
 	DefaultMaxParallelReviews = 3
 	DefaultReviewModel        = "opus"
+	DefaultWebListen          = "127.0.0.1:8787"
 )
 
 // Config is the top-level configuration.
@@ -43,6 +45,15 @@ type Config struct {
 	Notifications      NotificationConfig `yaml:"notifications"`
 	Repos              []RepoConfig       `yaml:"repos"`
 	Schedule           schedule.Config    `yaml:"schedule"`
+	Web                WebConfig          `yaml:"web"`
+}
+
+// WebConfig controls the read-only status page the daemon serves. The page
+// has no authentication, so Listen must be a loopback address. Changes take
+// effect when the daemon restarts, not on hot reload.
+type WebConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	Listen  string `yaml:"listen"` // host:port; default 127.0.0.1:8787
 }
 
 // ReviewConfig holds review behaviour settings.
@@ -161,6 +172,10 @@ func DefaultConfig() Config {
 			},
 		},
 		Repos: []RepoConfig{},
+		Web: WebConfig{
+			Enabled: false,
+			Listen:  DefaultWebListen,
+		},
 	}
 }
 
@@ -279,6 +294,31 @@ func (c *Config) Validate() error {
 	}
 	if err := c.Schedule.Validate(); err != nil {
 		return err
+	}
+	if c.Web.Enabled {
+		if err := validateLoopbackListen(c.Web.Listen); err != nil {
+			return fmt.Errorf("web.listen: %w", err)
+		}
+	}
+	return nil
+}
+
+// validateLoopbackListen checks that addr is host:port on a loopback
+// interface. The status page shows PR titles and errors without any
+// authentication, so it must not be reachable from the network.
+func validateLoopbackListen(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("must be host:port, got %q: %w", addr, err)
+	}
+	if p, err := net.LookupPort("tcp", port); err != nil || p <= 0 {
+		return fmt.Errorf("invalid port in %q", addr)
+	}
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("must be a loopback address (127.0.0.1, ::1 or localhost), got %q", host)
 	}
 	return nil
 }

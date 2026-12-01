@@ -24,6 +24,9 @@ func (s *SlackNotifier) Notify(e Event) error {
 
 // buildSlackPayload formats the event into a Slack mrkdwn message.
 func buildSlackPayload(e Event) slackPayload {
+	if e.Alert != "" {
+		return slackPayload{Text: "*pr-sentinel* :warning:\n" + e.Alert}
+	}
 	verdict := e.Verdict
 	if verdict == "" {
 		verdict = "reviewed"

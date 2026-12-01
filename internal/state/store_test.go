@@ -560,3 +560,204 @@ func TestPruneAttemptsKeepsWhatProtects(t *testing.T) {
 		t.Error("hard cutoff should prune a parked record")
 	}
 }
+
+func TestDecrementDailyCount(t *testing.T) {
+	s := newTestStore(t)
+	date := "2026-12-01"
+
+	if err := s.DecrementDailyCount(date); err != nil {
+		t.Fatalf("DecrementDailyCount on a missing row: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := s.IncrementDailyCount(date); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if err := s.DecrementDailyCount(date); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, _ := s.GetDailyCount(date); n != 0 {
+		t.Errorf("count = %d, want 0 (never below zero)", n)
+	}
+}
+
+func TestFailingAttempts(t *testing.T) {
+	s := newTestStore(t)
+	mustBegin := func(repo string, pr int64, head string) {
+		t.Helper()
+		if err := s.BeginAttempt(repo, pr, head); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustBegin("o/r", 1, "a") // failed
+	if err := s.FinishAttempt("o/r", 1, "a", false, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	mustBegin("o/r", 2, "b") // succeeded
+	if err := s.FinishAttempt("o/r", 2, "b", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	mustBegin("o/r", 3, "c") // failed, but the PR is closed
+	if err := s.FinishAttempt("o/r", 3, "c", false, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordReview(ReviewRecord{Repo: "o/r", PRNumber: 3, PRTitle: "closed one", Mode: "live"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkPRClosed("o/r", 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordReview(ReviewRecord{Repo: "o/r", PRNumber: 1, PRTitle: "open one", Mode: "live"}); err != nil {
+		t.Fatal(err)
+	}
+
+	mustBegin("o/r", 4, "d") // first run still in progress: no error yet
+
+	got, err := s.FailingAttempts(10)
+	if err != nil {
+		t.Fatalf("FailingAttempts: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d records, want 1: %+v", len(got), got)
+	}
+	r := got[0]
+	if r.PRNumber != 1 || r.HeadOID != "a" || r.Attempts != 1 || r.LastError != "boom" || r.PRTitle != "open one" {
+		t.Errorf("record = %+v", r)
+	}
+}
+
+func TestDailyReviewStatsAndRepoCounts(t *testing.T) {
+	s := newTestStore(t)
+	rec := func(repo, output, at string, cost float64) {
+		t.Helper()
+		if err := s.RecordReview(ReviewRecord{Repo: repo, PRNumber: 1, Mode: "live", ReviewOutput: output, CostUSD: cost}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE reviewed_prs SET reviewed_at = ? WHERE id = (SELECT MAX(id) FROM reviewed_prs)`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec("o/a", `{"verdict":"approve"}`, "2026-11-30T10:00:00Z", 1)
+	rec("o/a", `{"verdict":"comment"}`, "2026-11-30T23:00:00Z", 0.5)
+	rec("o/b", `{"verdict":"request-changes"}`, "2026-12-01T01:00:00Z", 2)
+	rec("o/b", `not json`, "2026-12-01T02:00:00Z", 0)
+	rec("o/b", `{"verdict":"approve"}`, "2026-11-20T02:00:00Z", 9) // before the window
+
+	since := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	days, err := s.DailyReviewStats(since)
+	if err != nil {
+		t.Fatalf("DailyReviewStats: %v", err)
+	}
+	if len(days) != 2 {
+		t.Fatalf("days = %+v, want 2", days)
+	}
+	if d := days[0]; d.Date != "2026-11-30" || d.Approved != 1 || d.Commented != 1 || d.Total() != 2 || d.CostUSD != 1.5 {
+		t.Errorf("day 1 = %+v", d)
+	}
+	if d := days[1]; d.Date != "2026-12-01" || d.ChangesRequest != 1 || d.Other != 1 || d.CostUSD != 2 {
+		t.Errorf("day 2 = %+v", d)
+	}
+
+	counts, err := s.RepoReviewCounts(since)
+	if err != nil {
+		t.Fatalf("RepoReviewCounts: %v", err)
+	}
+	if counts["o/a"] != 2 || counts["o/b"] != 2 {
+		t.Errorf("counts = %v", counts)
+	}
+}
+
+func TestClearAttempt(t *testing.T) {
+	s := newTestStore(t)
+	for _, pr := range []int64{1, 2} {
+		if err := s.BeginAttempt("o/r", pr, "h"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.FinishAttempt("o/r", 2, "h", true, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if ok, err := s.ClearAttempt("o/r", 1, "h"); err != nil || !ok {
+		t.Errorf("clear failed attempt: ok=%v err=%v", ok, err)
+	}
+	if _, found, _ := s.GetAttempt("o/r", 1, "h"); found {
+		t.Error("failed attempt still present")
+	}
+	if ok, _ := s.ClearAttempt("o/r", 2, "h"); ok {
+		t.Error("a succeeded attempt must not be cleared")
+	}
+	if ok, _ := s.ClearAttempt("o/r", 3, "h"); ok {
+		t.Error("clearing a missing record reported success")
+	}
+}
+
+func TestRepoLastReviewed(t *testing.T) {
+	s := newTestStore(t)
+	for _, at := range []string{"2026-11-01T10:00:00Z", "2026-11-20T10:00:00Z"} {
+		if err := s.RecordReview(ReviewRecord{Repo: "o/a", PRNumber: 1, Mode: "live"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE reviewed_prs SET reviewed_at = ? WHERE id = (SELECT MAX(id) FROM reviewed_prs)`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.RepoLastReviewed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC); !got["o/a"].Equal(want) {
+		t.Errorf("last reviewed = %v, want %v", got["o/a"], want)
+	}
+}
+
+// A run that finishes after its record was cleared (the dashboard's Unpark
+// while it was in flight) is still recorded.
+func TestFinishAttemptAfterClear(t *testing.T) {
+	s := newTestStore(t)
+	if err := s.BeginAttempt("o/r", 1, "h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClearAttempt("o/r", 1, "h"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishAttempt("o/r", 1, "h", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if a, found, _ := s.GetAttempt("o/r", 1, "h"); !found || !a.Succeeded {
+		t.Errorf("attempt = %+v found=%v, want the success recorded", a, found)
+	}
+}
+
+func TestFailingAttemptsSkipsSupersededHeads(t *testing.T) {
+	s := newTestStore(t)
+	fail := func(pr int64, head, at string) {
+		t.Helper()
+		if err := s.BeginAttempt("o/r", pr, head); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishAttempt("o/r", pr, head, false, "boom"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE review_attempts SET last_attempt_at = ? WHERE pr_number = ? AND head_oid = ?`, at, pr, head); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail(1, "old", "2026-11-01T10:00:00Z") // superseded by a newer head
+	fail(1, "new", "2026-11-02T10:00:00Z")
+	fail(2, "x", "2026-11-01T10:00:00Z") // superseded by a later review
+	if err := s.RecordReview(ReviewRecord{Repo: "o/r", PRNumber: 2, Mode: "live", ReviewedAt: time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.FailingAttempts(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].PRNumber != 1 || got[0].HeadOID != "new" {
+		t.Errorf("got %+v, want only PR 1 at the new head", got)
+	}
+}

@@ -20,6 +20,22 @@ func (t *TeamsNotifier) Notify(e Event) error {
 
 // buildTeamsPayload formats the event into a Teams Adaptive Card message.
 func buildTeamsPayload(e Event) map[string]interface{} {
+	if e.Alert != "" {
+		return teamsMessage([]interface{}{
+			map[string]interface{}{
+				"type":   "TextBlock",
+				"text":   "⚠️ pr-sentinel needs attention",
+				"size":   "Medium",
+				"weight": "Bolder",
+			},
+			map[string]interface{}{
+				"type": "TextBlock",
+				"text": e.Alert,
+				"wrap": true,
+			},
+		}, []interface{}{})
+	}
+
 	statusText, modeEmoji := verdictDisplay(e)
 
 	title := fmt.Sprintf("%s #%d", e.Repo, e.PRNumber)
@@ -136,6 +152,11 @@ func buildTeamsPayload(e Event) map[string]interface{} {
 		})
 	}
 
+	return teamsMessage(body, actions)
+}
+
+// teamsMessage wraps an Adaptive Card body and actions in a Teams message.
+func teamsMessage(body, actions []interface{}) map[string]interface{} {
 	card := map[string]interface{}{
 		"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
 		"type":    "AdaptiveCard",

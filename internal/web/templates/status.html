@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyEnabled":false,"selfRequestsOnly":true}'>
+<noscript><meta http-equiv="refresh" content="{{refresh}}"></noscript>
+<title>{{.State.Title}}</title>
+<link id="favicon" rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f8f9fb; --text: #191c22; --muted: #5f6877; --line: #e5e7eb; --track: #e8eaee;
+  --ok: #0f7a2a; --ok-bg: #e4f4e8; --warn: #8a5300; --warn-bg: #fff2d9; --bad: #b42318; --bad-bg: #fdeceb;
+  --link: #1d64c9; --busy: #1d64c9;
+  /* verdicts: validated for colour-vision deficiency and 3:1 contrast in both themes */
+  --v-approve: #0aac23; --v-comment: #6a4ce2; --v-changes: #dc3c3d; --v-other: #a3a9b3;
+  --v-comment-bg: #efebfd; --v-comment-text: #4b31b8;
+  --shadow: 0 1px 2px rgba(16, 24, 40, .05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0d0f13; --panel: #161920; --panel-2: #1b1f27; --text: #e8eaef; --muted: #a0a9b8; --line: #272c36; --track: #2a303b;
+    --ok: #57c76a; --ok-bg: #13281a; --warn: #f0b44c; --warn-bg: #2c2210; --bad: #f97066; --bad-bg: #2e1615;
+    --link: #8ab4ff; --busy: #8ab4ff;
+    --v-approve: #0aac23; --v-comment: #9887ef; --v-changes: #dc3c3d; --v-other: #5c6472;
+    --v-comment-bg: #241f3d; --v-comment-text: #b8acf5;
+    --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+html, body { background: var(--bg); }
+body { margin: 0; color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 1920px; margin: 0 auto; padding: 18px clamp(12px, 2vw, 32px) 40px; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.muted { color: var(--muted); }
+.tnum { font-variant-numeric: tabular-nums; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* top bar */
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.brand svg { width: 24px; height: 24px; color: var(--link); flex: none; }
+.brand h1 { font-size: 17px; margin: 0; }
+.conn { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.conn.ok::before { background: var(--ok); }
+.conn.bad { color: var(--bad); border-color: var(--bad); }
+.conn.bad::before { background: var(--bad); }
+#offline { display: none; }
+body.offline #offline { display: flex; }
+body.offline #live-root { opacity: .55; filter: grayscale(.6); transition: opacity .3s; }
+
+/* panels */
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); min-width: 0; }
+.ph { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 12px 16px 8px; }
+.ph h2 { font-size: 14px; margin: 0; }
+.ph .hint, .ph .count { color: var(--muted); font-weight: normal; font-size: 12.5px; }
+.empty { padding: 18px 16px; color: var(--muted); }
+
+/* banners */
+.banner { border-radius: 12px; padding: 12px 16px; margin-bottom: 12px; border: 1px solid transparent; display: flex; gap: 12px; align-items: flex-start; }
+.banner .ic { font-weight: 700; }
+.banner.bad { background: var(--bad-bg); border-color: var(--bad); } .banner.bad .ic { color: var(--bad); }
+.banner.warn { background: var(--warn-bg); border-color: var(--warn); } .banner.warn .ic { color: var(--warn); }
+.banner p { margin: 4px 0 0; }
+.banner pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; color: var(--muted); }
+
+/* status strip */
+.strip { padding: 16px; margin-bottom: 14px; }
+.hero { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.hero-text { flex: 1 1 260px; min-width: 0; }
+.hero-title { font-size: clamp(19px, 2.2vw, 24px); font-weight: 650; letter-spacing: -.015em; line-height: 1.2; }
+.hero-sub { color: var(--muted); font-size: 13px; margin-top: 3px; }
+.orb { width: 14px; height: 14px; border-radius: 50%; flex: none; background: var(--muted); position: relative; }
+.orb.busy { background: var(--busy); }
+.orb.busy::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--busy); opacity: 0; animation: ripple 1.6s ease-out infinite; }
+.orb.idle { background: var(--ok); }
+.orb.warn { background: var(--warn); }
+.orb.bad { background: var(--bad); }
+.hero-title.bad { color: var(--bad); } .hero-title.warn { color: var(--warn); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 20px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.kpi { min-width: 0; }
+.kpi .label { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+.kpi .value { font-size: 16px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.kpi .value small { font-size: 13px; color: var(--muted); font-weight: 500; }
+.kpi .detail { color: var(--muted); font-size: 12.5px; }
+.state-ok { color: var(--ok); } .state-warn { color: var(--warn); } .state-bad { color: var(--bad); }
+.meter { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; margin: 6px 0 4px; }
+.meter > span { display: block; height: 100%; background: var(--link); border-radius: 3px; transition: width .6s ease; }
+.meter.warn > span { background: var(--warn); } .meter.bad > span { background: var(--bad); }
+.kpi-errors { margin-top: 4px; font-size: 12.5px; }
+.kpi-errors summary { cursor: pointer; color: var(--link); }
+.kpi-errors ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.kpi-errors li { padding: 6px 8px; margin-top: 4px; border-radius: 8px; background: var(--warn-bg); }
+.kpi-errors .mono { color: var(--muted); overflow-wrap: anywhere; margin-top: 2px; }
+.kpi-errors p { margin: 6px 0 0; color: var(--muted); }
+.vmix { display: inline-flex; gap: 10px; flex-wrap: wrap; }
+.vmix span { display: inline-flex; align-items: center; gap: 4px; }
+.mark { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.m-approve { background: var(--v-approve); } .m-comment { background: var(--v-comment); } .m-changes { background: var(--v-changes); } .m-other { background: var(--v-other); }
+
+/* buttons & pills */
+.btn { font: inherit; font-size: 13px; font-weight: 600; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+.btn:hover:not([disabled]) { border-color: var(--link); color: var(--link); }
+.btn:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.btn[disabled] { opacity: .5; cursor: default; }
+.htmx-request .btn, .btn.htmx-request { opacity: .6; cursor: progress; }
+.pill { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pill.approve { color: var(--ok); background: var(--ok-bg); }
+.pill.comment { color: var(--v-comment-text); background: var(--v-comment-bg); }
+.pill.changes { color: var(--bad); background: var(--bad-bg); }
+.pill.warn { color: var(--warn); background: var(--warn-bg); }
+.pill.bad { color: var(--bad); background: var(--bad-bg); }
+.pill.neutral { color: var(--muted); background: var(--track); }
+
+/* layout: one column; a sticky live-feed rail from 1280px; a repo rail from 2000px */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 14px; align-items: start; }
+.layout > * { margin-bottom: 14px; min-width: 0; }
+.feed-panel .feed { max-height: 360px; }
+@media (min-width: 1280px) {
+  .layout { grid-template-columns: minmax(0, 1fr) 400px; }
+  .layout > * { grid-column: 1; }
+  .layout > .a-feed { grid-column: 2; grid-row: 1 / span 20; position: sticky; top: 14px; }
+  .feed-panel .feed { max-height: calc(100vh - 110px); }
+}
+@media (min-width: 2000px) {
+  .layout { grid-template-columns: 440px minmax(0, 1fr) 460px; }
+  .layout > * { grid-column: 2; }
+  .layout > .a-repos { grid-column: 1; grid-row: 1 / span 20; position: sticky; top: 14px; }
+  /* the rail keeps repository, reviews and last review; settings stay in the summary line */
+  .a-repos th:nth-child(n+4), .a-repos td:nth-child(n+4) { display: none; }
+  .a-repos .repo-bar { min-width: 0; }
+  .a-repos .repo-bar .track { display: none; }
+  .a-repos th:nth-child(1) { width: 58%; }
+  .a-repos th:nth-child(2) { width: 16%; }
+  .a-repos th, .a-repos td { padding: 8px 10px; }
+  .layout > .a-feed { grid-column: 3; }
+}
+
+/* tables */
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 9px 14px; border-top: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; border-top: none; }
+tbody tr:hover { background: var(--panel-2); }
+td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+td.nowrap { white-space: nowrap; }
+.sub { color: var(--muted); font-size: 12.5px; }
+.title { max-width: 460px; }
+.error { max-width: 520px; overflow-wrap: anywhere; color: var(--muted); }
+
+/* in progress */
+.runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; padding: 0 16px 16px; }
+.run { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.run-top { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.run-title { margin: 4px 0 8px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; }
+.progress > span { display: block; height: 100%; width: 0; background: var(--busy); border-radius: 3px; transition: width .9s linear; }
+.progress.late > span { background: var(--warn); }
+
+/* feed */
+.feed { list-style: none; margin: 0; padding: 0 0 6px; overflow-y: auto; }
+.feed li { display: grid; grid-template-columns: 58px 20px minmax(0, 1fr); gap: 6px; align-items: start; padding: 7px 16px; border-top: 1px solid var(--line); }
+.feed li:first-child { border-top: none; }
+.feed li.fresh { animation: enter .5s ease-out; }
+.feed .t { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.feed .msg { overflow-wrap: anywhere; }
+.ev { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--muted); background: var(--track); }
+.ev.approve { color: var(--ok); background: var(--ok-bg); }
+.ev.comment { color: var(--v-comment-text); background: var(--v-comment-bg); }
+.ev.changes, .ev.error { color: var(--bad); background: var(--bad-bg); }
+.ev.warn { color: var(--warn); background: var(--warn-bg); }
+
+/* chart */
+.chart-body { padding: 0 16px 14px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-scroll { overflow-x: auto; }
+.chart { width: 100%; min-width: 520px; height: auto; display: block; }
+.chart .grid-l { stroke: var(--line); stroke-width: 1; shape-rendering: crispEdges; }
+.chart .base-l { stroke: var(--muted); stroke-opacity: .5; stroke-width: 1; shape-rendering: crispEdges; }
+.chart text { fill: var(--muted); font-size: 12px; font-family: inherit; }
+.chart text.val { fill: var(--text); font-weight: 600; }
+.chart text.today { fill: var(--text); font-weight: 600; }
+.chart .hit { fill: transparent; }
+.chart .col.is-today .hit { fill: var(--track); fill-opacity: .55; }
+.chart .col { transition: opacity .15s; }
+.chart:hover .col { opacity: .45; }
+.chart:hover .col:hover { opacity: 1; }
+.chart .col:hover .hit { fill: var(--track); fill-opacity: .8; }
+.s-approve { fill: var(--v-approve); } .s-comment { fill: var(--v-comment); } .s-changes { fill: var(--v-changes); } .s-other { fill: var(--v-other); }
+.legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.legend i.s-approve { background: var(--v-approve); } .legend i.s-comment { background: var(--v-comment); } .legend i.s-changes { background: var(--v-changes); } .legend i.s-other { background: var(--v-other); }
+details.tv { margin-top: 6px; }
+details.tv summary, details.fold > summary { cursor: pointer; }
+details.tv summary { color: var(--muted); font-size: 12.5px; }
+details.fold > summary { list-style: none; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary h2::before { content: "▸"; display: inline-block; width: 1em; color: var(--muted); transition: transform .15s; }
+details.fold[open] > summary h2::before { transform: rotate(90deg); }
+
+/* repos */
+.repo-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.a-repos .table-wrap { overflow-x: visible; }
+.a-repos table { table-layout: fixed; }
+.a-repos th:nth-child(1) { width: 42%; }
+.a-repos th:nth-child(2) { width: 28%; }
+.a-repos td.repo-name { overflow-wrap: anywhere; }
+.a-repos td.repo-name .btn.icon { white-space: nowrap; }
+.repo-bar .track { flex: 1; height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; }
+.repo-bar .track span { display: block; height: 100%; background: var(--link); border-radius: 3px; transition: width .6s ease; }
+.repo-bar b { font-weight: 600; min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
+.repo-common { padding: 0 16px 8px; color: var(--muted); font-size: 12.5px; }
+.a-repos .zero td { color: var(--muted); }
+
+.btn.sm { padding: 3px 10px; font-size: 12.5px; }
+.btn.icon { padding: 0 6px; margin-left: 4px; font-size: 12px; line-height: 20px; border-color: transparent; color: var(--muted); background: transparent; }
+tr:hover .btn.icon, .btn.icon:focus-visible { border-color: var(--line); }
+.btn.primary { background: var(--link); border-color: var(--link); color: #fff; }
+.btn.primary:hover:not([disabled]) { filter: brightness(1.08); color: #fff; }
+.btn.danger { color: var(--bad); }
+.btn.danger:hover:not([disabled]) { border-color: var(--bad); color: var(--bad); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+dialog#editor { width: min(680px, calc(100vw - 24px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
+dialog#editor::backdrop { background: rgba(10, 12, 16, .45); }
+.editor { padding: 16px 20px 18px; }
+.editor-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.editor-h h2 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.editor fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px 12px; margin: 0 0 12px; min-width: 0; }
+.editor legend { font-weight: 600; padding: 0 4px; }
+.editor label { display: block; margin: 8px 0 0; font-weight: 550; font-size: 13px; }
+.editor label .sub { font-weight: normal; }
+.editor input:not([type=checkbox]):not([type=radio]), .editor select, .editor textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-weight: normal; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+.editor textarea { resize: vertical; min-height: 80px; }
+.editor input[readonly] { color: var(--muted); }
+.editor input:focus, .editor select:focus, .editor textarea:focus { outline: 2px solid var(--link); outline-offset: 0; border-color: transparent; }
+.editor .row { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: end; }
+.editor .row > label { flex: 1 1 180px; }
+.editor .row > label.check { flex: 0 0 auto; }
+.editor label.check { display: inline-flex; align-items: center; gap: 6px; font-weight: normal; margin-top: 10px; }
+.editor-actions { display: flex; gap: 8px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+.pick { list-style: none; margin: 8px 0 0; padding: 0; max-height: 60vh; overflow-y: auto; }
+.pick li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: center; }
+
+@keyframes enter { from { opacity: 0; transform: translateY(-4px); background: var(--panel-2); } to { opacity: 1; transform: none; } }
+@keyframes ripple { 0% { transform: scale(.6); opacity: .7; } 100% { transform: scale(1.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+/* narrow screens: repository, reviews and last review only, like the wide rail */
+@media (max-width: 760px) {
+  .a-repos th:nth-child(n+4), .a-repos td:nth-child(n+4) { display: none; }
+  .a-repos .repo-bar .track { display: none; }
+  .a-repos th:nth-child(1) { width: 58%; }
+  .a-repos th:nth-child(2) { width: 16%; }
+}
+@media (max-width: 600px) {
+  .topbar .brand .tag { display: none; }
+  th, td { padding: 8px 10px; }
+  .feed li { padding: 7px 12px; grid-template-columns: 52px 20px minmax(0, 1fr); }
+}
+</style>
+</head>
+<body>
+<main>
+<div class="topbar">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+    <h1>pr-sentinel</h1>
+  </div>
+  <span id="conn" class="conn">Connecting…</span>
+</div>
+<div id="offline" class="banner bad" role="alert">
+  <span class="ic" aria-hidden="true">✕</span>
+  <div><strong>Disconnected from the daemon.</strong> Showing data from <span id="last-ok">—</span>. Retrying…</div>
+</div>
+<div id="live-root" hx-get="/partial" hx-trigger="every 3s, visible-again from:document" hx-swap="morph:innerHTML" hx-ext="morph">
+{{template "content" .}}
+</div>
+</main>
+<dialog id="editor" aria-labelledby="editor-title"><div id="editor-body"></div></dialog>
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/idiomorph-ext.min.js" defer></script>
+<script src="/static/live.js" defer></script>
+</body>
+</html>
+
+{{define "content"}}
+<div id="page-state" hidden data-kind="{{.State.Kind}}" data-title="{{.State.Title}}" data-generated="{{rfc .GeneratedAt}}"></div>
+<div class="sr-only" aria-live="polite" id="announce">{{.State.Say}}</div>
+
+{{with .Login}}{{if .Error}}
+<section class="banner bad" role="alert" id="b-login">
+  <span class="ic" aria-hidden="true">✕</span>
+  <div>
+    <strong>Claude CLI is not logged in. Reviews are paused{{with .Since}} since {{clock .}}{{end}}.</strong>
+    <p>To fix: {{.Hint}}. Reviews resume on the next cycle.</p>
+    <pre>{{.Error}}</pre>
+  </div>
+</section>
+{{end}}{{end}}
+
+{{if and .Daemon.Known .Daemon.Stale}}
+<section class="banner warn" role="alert" id="b-stale">
+  <span class="ic" aria-hidden="true">!</span>
+  <div><strong>The daemon hasn't polled since {{clock .Daemon.LastPoll}} ({{ago .Daemon.LastPoll}}).</strong>
+  <p>It may be stuck. Check <code>~/.config/pr-sentinel/daemon.log</code>.</p></div>
+</section>
+{{end}}
+
+{{range .Problems}}<section class="banner warn"><span class="ic" aria-hidden="true">!</span><div>{{.}}</div></section>{{end}}
+
+<section class="panel strip" id="strip">
+  <div class="hero">
+    {{$k := .State.Kind}}
+    <span class="orb {{$k}}" aria-hidden="true"></span>
+    <div class="hero-text">
+      {{if .HasLive}}{{with .Live}}
+        {{if .Cycle.Running}}
+          <div class="hero-title">{{if .Cycle.Polling}}Checking {{.Cycle.Polling}}…{{else if .Running}}Reviewing {{len .Running}} PR{{if ne (len .Running) 1}}s{{end}}{{else}}Publishing results…{{end}}</div>
+          <div class="hero-sub">Cycle {{.Cycle.Number}} · started <span data-since="{{rfc .Cycle.StartedAt}}">…</span> ago{{if .Cycle.Queued}} · {{.Cycle.Queued}} queued this cycle{{end}}</div>
+        {{else if .Cycle.Number}}
+          <div class="hero-title {{if eq $k "bad"}}bad{{else if eq $k "warn"}}warn{{end}}">Idle{{if not .Cycle.NextPollAt.IsZero}} · Next check <span data-until="{{rfc .Cycle.NextPollAt}}">soon</span>{{end}}</div>
+          <div class="hero-sub">Last cycle finished at {{hms .Cycle.FinishedAt}}: {{.Cycle.LastResult}}</div>
+        {{else}}
+          <div class="hero-title">Starting up…</div>
+          <div class="hero-sub">Waiting for the first poll cycle</div>
+        {{end}}
+      {{end}}{{else}}
+        <div class="hero-title">pr-sentinel</div>
+        <div class="hero-sub">Live activity is only available inside the daemon</div>
+      {{end}}
+    </div>
+    {{if .CanPoll}}
+    <form hx-post="/actions/poll" hx-target="#live-root" hx-swap="morph:innerHTML" style="margin: 0;">
+      <button type="submit" class="btn"{{if .Live.Cycle.Running}} disabled title="A cycle is already running"{{end}}>↻ Poll now</button>
+    </form>
+    {{end}}
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <div class="label">Daemon</div>
+      {{if not .Daemon.Known}}<div class="value muted">? Unknown</div><div class="detail">No health file yet</div>
+      {{else}}
+        <div class="value">{{if .Login.Error}}<span class="state-bad">✕ Login needed</span>{{else if .Daemon.Stale}}<span class="state-bad">✕ Stalled</span>{{else if gt .Daemon.LastErrors 0}}<span class="state-warn">! {{.Daemon.LastErrors}} error{{if ne .Daemon.LastErrors 1}}s{{end}} in the last cycle</span>{{else}}<span class="state-ok">✓ Healthy</span>{{end}}</div>
+        <div class="detail">Last poll {{ago .Daemon.LastPoll}}</div>
+        {{if and (gt .Daemon.LastErrors 0) (not .Login.Error) (not .Daemon.Stale)}}
+        <details class="kpi-errors" id="d-cycle-errors">
+          <summary>{{if .Daemon.Failures}}Show what failed{{else}}Details{{end}}</summary>
+          {{if .Daemon.Failures}}
+          <ul>
+            {{range .Daemon.Failures}}
+            <li><strong>{{.Stage}}</strong>{{if .Repo}} · {{if .PRNumber}}<a href="{{prurl .Repo .PRNumber}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a>{{else}}{{.Repo}}{{end}}{{end}}
+              <div class="mono">{{.Message}}</div></li>
+            {{end}}
+          </ul>
+          {{else}}
+          <p>This cycle ran before error details were recorded. See <code>~/.config/pr-sentinel/daemon.log</code>.</p>
+          {{end}}
+        </details>
+        {{end}}
+      {{end}}
+    </div>
+    <div class="kpi">
+      <div class="label">Needs attention</div>
+      {{if .Attention}}<div class="value"><a href="#attention" class="state-warn">⚠ {{len .Attention}} PR{{if ne (len .Attention) 1}}s{{end}}</a></div><div class="detail">Failed review runs</div>
+      {{else}}<div class="value state-ok">✓ None</div><div class="detail">No failed review runs</div>{{end}}
+    </div>
+    <div class="kpi">
+      <div class="label">Model runs today</div>
+      <div class="value">{{.Today.Runs}} <small>/ {{.Today.Limit}}</small></div>
+      <div class="meter {{.Today.Level}}" role="meter" aria-label="Daily budget used" aria-valuenow="{{.Today.Runs}}" aria-valuemin="0" aria-valuemax="{{.Today.Limit}}"><span style="width: {{.Today.Percent}}%"></span></div>
+      <div class="detail">Resets <span data-until="{{rfc .Today.ResetsAt}}">at midnight UTC</span></div>
+    </div>
+    <div class="kpi">
+      <div class="label">Reviews, last {{.History.Days}} days</div>
+      <div class="value">{{.History.Reviews}}</div>
+      <div class="detail vmix"><span><i class="mark m-approve"></i>{{.History.Approved}} approved</span><span><i class="mark m-comment"></i>{{.History.Commented}} commented</span><span><i class="mark m-changes"></i>{{.History.ChangesReq}} changes requested</span></div>
+    </div>
+    <div class="kpi">
+      <div class="label">Schedule</div>
+      {{if not .Schedule.Configured}}<div class="value">24/7</div><div class="detail">No schedule</div>
+      {{else if .Schedule.Active}}<div class="value">Active</div><div class="detail">{{.Schedule.Window}}</div>
+      {{else}}<div class="value muted">❚❚ Paused</div><div class="detail">{{if .Schedule.NextChange}}Opens {{.Schedule.NextChange}}{{else}}{{.Schedule.Window}}{{end}}</div>{{end}}
+    </div>
+  </div>
+</section>
+
+<div class="layout">
+  {{if .Attention}}
+  <section class="panel a-attn" id="attention">
+    <div class="ph"><h2>Needs attention <span class="count">({{len .Attention}})</span></h2><span class="hint">Failed review runs</span></div>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>PR</th><th>Status</th><th>Last error</th><th></th></tr></thead>
+      <tbody>
+      {{range .Attention}}
+      <tr id="att-{{.PRNumber}}-{{short .HeadOID}}">
+        <td class="nowrap"><a href="{{.URL}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a>
+          <div class="sub">{{if .Title}}{{.Title}}{{else}}Head {{short .HeadOID}}{{end}}</div></td>
+        <td>{{if .Parked}}<span class="pill bad">✕ Parked</span>{{else}}<span class="pill warn">↻ Retrying</span>{{end}}
+          <div class="sub">{{.Attempts}} failed attempt{{if ne .Attempts 1}}s{{end}} · {{.Next}}</div><div class="sub">Last try {{ago .LastAttempt}}</div></td>
+        <td class="error mono">{{.LastError}}</td>
+        <td class="nowrap">
+          <form hx-post="/actions/retry" hx-target="#live-root" hx-swap="morph:innerHTML" style="margin: 0;"
+                hx-confirm="Clear the failed attempts on {{.Repo}}#{{.PRNumber}} so the next cycle reviews it again? The review is paid.">
+            <input type="hidden" name="repo" value="{{.Repo}}"><input type="hidden" name="pr" value="{{.PRNumber}}"><input type="hidden" name="head" value="{{.HeadOID}}">
+            <button type="submit" class="btn">{{if .Parked}}Unpark{{else}}Retry next cycle{{end}}</button>
+          </form>
+        </td>
+      </tr>
+      {{end}}
+      </tbody>
+    </table>
+    </div>
+  </section>
+  {{end}}
+
+  {{if .HasLive}}{{if .Live.Running}}{{$timeout := .ReviewTimeoutSeconds}}
+  <section class="panel a-prog" id="in-progress">
+    <div class="ph"><h2>In progress <span class="count">({{len .Live.Running}})</span></h2><span class="hint">Timeout {{duration $timeout}}</span></div>
+    <div class="runs">
+      {{range .Live.Running}}
+      <div class="run" id="run-{{.PRNumber}}-{{.StartedAt.Unix}}">
+        <div class="run-top">
+          <a href="{{prurl .Repo .PRNumber}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a>
+          <span class="pill neutral">{{kindLabel .Kind}}</span>
+        </div>
+        <div class="run-title" title="{{.Title}}">{{.Title}}</div>
+        <div class="progress" data-progress-since="{{rfc .StartedAt}}" data-progress-total="{{$timeout}}" role="progressbar" aria-label="Share of the review timeout used"><span></span></div>
+        <div class="run-top sub" style="margin-top: 6px;"><span>Running for <span data-since="{{rfc .StartedAt}}">…</span></span></div>
+      </div>
+      {{end}}
+    </div>
+  </section>
+  {{end}}{{end}}
+
+  {{if .HasLive}}
+  <section class="panel a-feed feed-panel" id="feed">
+    <div class="ph"><h2>Live feed</h2><span class="hint">Since the daemon started</span></div>
+    {{if .Live.Events}}
+    <ul class="feed" role="log" aria-label="Live activity">
+    {{range first 80 .Live.Events}}
+      <li id="ev-{{.Seq}}"><span class="t" title="{{clock .At}}">{{hms .At}}</span>
+        {{if eq .Verdict "approve"}}<span class="ev approve" aria-label="approved">✓</span>
+        {{else if eq .Verdict "request-changes"}}<span class="ev changes" aria-label="changes requested">✕</span>
+        {{else if eq .Verdict "comment"}}<span class="ev comment" aria-label="comment">…</span>
+        {{else if eq .Level "error"}}<span class="ev error" aria-label="error">!</span>
+        {{else if eq .Level "warn"}}<span class="ev warn" aria-label="warning">!</span>
+        {{else if eq .Level "ok"}}<span class="ev approve" aria-label="ok">✓</span>
+        {{else}}<span class="ev" aria-label="info">•</span>{{end}}
+        <span class="msg">{{if .Repo}}{{if .PRNumber}}<a href="{{prurl .Repo .PRNumber}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a>{{else}}<strong>{{.Repo}}</strong>{{end}} · {{end}}{{.Message}}</span></li>
+    {{end}}
+    </ul>
+    {{else}}
+    <div class="empty">Nothing yet. Events appear here as they happen.</div>
+    {{end}}
+  </section>
+  {{end}}
+
+  <section class="panel a-chart" id="c-reviews">
+    <div class="ph"><h2>Reviews per day</h2><span class="hint">Last {{.History.Days}} days (UTC)</span></div>
+    <div class="chart-body">
+      {{with .History.ReviewChart}}
+      <div class="legend">{{range .Legend}}<span><i class="{{.Class}}"></i>{{.Label}}</span>{{end}}</div>
+      <div class="chart-scroll">{{template "chart" .}}</div>
+      {{if .Empty}}<div class="muted">No reviews in this period.</div>{{end}}
+      {{end}}
+      <details class="tv" id="tv-days">
+        <summary>View as table</summary>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Day</th><th class="num">Reviews</th><th class="num">Approved</th><th class="num">Comment</th><th class="num">Changes</th></tr></thead>
+          <tbody>{{range .History.PerDay}}<tr><td>{{.Date}}</td><td class="num">{{.Total}}</td><td class="num">{{.Approved}}</td><td class="num">{{.Commented}}</td><td class="num">{{.ChangesRequest}}</td></tr>{{end}}</tbody>
+        </table></div>
+      </details>
+    </div>
+  </section>
+
+  <section class="panel a-recent" id="recent">
+    <details class="fold" id="d-reviews">
+      <summary class="ph"><h2>Recent reviews <span class="count">({{len .Reviews}})</span></h2><span class="hint">Click to expand</span></summary>
+      {{if .Reviews}}
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>When</th><th>PR</th><th>Verdict</th><th>Findings</th><th>Mode</th></tr></thead>
+        <tbody>
+        {{range .Reviews}}
+        <tr>
+          <td class="nowrap" title="{{clock .ReviewedAt}}">{{ago .ReviewedAt}}</td>
+          <td><a href="{{.URL}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a><div class="sub title">{{.Title}} · {{.Author}}</div></td>
+          <td>{{if eq .Verdict "approve"}}<span class="pill approve">✓ Approved</span>
+              {{else if eq .Verdict "request-changes"}}<span class="pill changes">✕ Changes requested</span>
+              {{else if eq .Verdict "comment"}}<span class="pill comment">… Comment</span>
+              {{else}}<span class="muted">—</span>{{end}}</td>
+          <td>{{.Findings}}</td>
+          <td class="nowrap">{{modeLabel .Mode}}{{if not .Posted}} <span class="muted">(not posted)</span>{{end}}</td>
+        </tr>
+        {{end}}
+        </tbody>
+      </table>
+      </div>
+      {{else}}
+      <div class="empty">No reviews recorded yet.</div>
+      {{end}}
+    </details>
+  </section>
+
+  <section class="panel a-repos" id="repos">
+    <div class="ph"><h2>Repositories <span class="count">({{len .Repos}})</span></h2>
+      {{if .CanEdit}}<button type="button" class="btn sm" hx-get="/repos/add" hx-target="#editor-body">+ Add repository</button>{{else}}<span class="hint">Sorted by reviews in the last {{.History.Days}} days</span>{{end}}</div>
+    {{with .RepoColumns.Common}}<div class="repo-common">{{range $i, $c := .}}{{if $i}} · {{end}}{{$c}}{{end}}</div>{{end}}
+    {{if .Repos}}
+    {{$cols := .RepoColumns}}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Repository</th><th>Reviews</th><th>Last review</th>{{if $cols.Mode}}<th>Mode</th>{{end}}{{if $cols.AutoMerge}}<th>Auto-merge</th>{{end}}{{if $cols.Issues}}<th>Issues</th>{{end}}</tr></thead>
+      <tbody>
+      {{range .Repos}}
+      <tr{{if eq .Reviews 0}} class="zero"{{end}}>
+        <td class="repo-name"><a href="https://github.com/{{.Name}}/pulls" rel="noreferrer">{{.Name}}</a>{{if $.CanEdit}}
+          <button type="button" class="btn icon" hx-get="/repos/form?name={{urlquery .Name}}" hx-target="#editor-body" aria-label="Edit {{.Name}}" title="Edit settings">✎</button>{{end}}</td>
+        <td><div class="repo-bar"><div class="track"><span style="width: {{.BarPct}}%"></span></div><b>{{.Reviews}}</b></div></td>
+        <td class="nowrap">{{if .LastReviewed.IsZero}}Never{{else}}<span title="{{clock .LastReviewed}}">{{ago .LastReviewed}}</span>{{end}}</td>
+        {{if $cols.Mode}}<td>{{modeLabel .Mode}}</td>{{end}}
+        {{if $cols.AutoMerge}}<td>{{capFirst .AutoMerge}}</td>{{end}}
+        {{if $cols.Issues}}<td>{{capFirst .Issues}}</td>{{end}}
+      </tr>
+      {{end}}
+      </tbody>
+    </table>
+    </div>
+    {{else}}
+    <div class="empty">No repositories configured.</div>
+    {{end}}
+  </section>
+</div>
+
+<footer>The same data is available as JSON at <a href="/api/status">/api/status</a>.</footer>
+{{end}}
+
+{{define "chart"}}
+<svg class="chart" viewBox="0 0 {{.W}} {{.H}}" role="img" aria-label="Reviews per day, stacked by verdict; hover a day for values, or open the table view">
+  {{range .Ticks}}<line class="grid-l" x1="{{$.Left}}" x2="{{$.Right}}" y1="{{.Y}}" y2="{{.Y}}"></line><text x="{{sub $.Left 6}}" y="{{.Y}}" text-anchor="end" dominant-baseline="middle">{{.Label}}</text>{{end}}
+  <line class="base-l" x1="{{.Left}}" x2="{{.Right}}" y1="{{.Baseline}}" y2="{{.Baseline}}"></line>
+  {{range .Columns}}{{$col := .}}
+  <g class="col{{if eq .Date "Today"}} is-today{{end}}"><title>{{.Title}}</title>
+    <rect class="hit" x="{{.HitX}}" y="0" width="{{.HitW}}" height="{{$.Baseline}}" rx="4"></rect>
+    {{range .Segments}}{{if .Path}}<path class="{{.Class}}" d="{{.Path}}"></path>{{else}}<rect class="{{.Class}}" x="{{$col.X}}" y="{{.Y}}" width="{{$col.W}}" height="{{.H}}"></rect>{{end}}{{end}}
+    {{if .Value}}<text class="val" x="{{.LabelX}}" y="{{.ValueY}}" text-anchor="middle">{{.Value}}</text>{{end}}
+    {{if .Date}}<text{{if eq .Date "Today"}} class="today"{{end}} x="{{.LabelX}}" y="{{add $.Baseline 15}}" text-anchor="middle">{{.Date}}</text>{{end}}
+  </g>{{end}}
+</svg>
+{{end}}
