@@ -64,7 +64,7 @@
     // One missed poll can be a blip; two in a row means the daemon is gone.
     const offline = failures >= 2;
     document.body.classList.toggle("offline", offline);
-    conn.textContent = offline ? "disconnected" : "live";
+    conn.textContent = offline ? "Disconnected" : "Live";
     conn.className = offline ? "conn bad" : "conn ok";
     if (ok && lastOk) lastOk.textContent = new Date().toLocaleTimeString();
     if (offline) document.title = "✕ Disconnected · pr-sentinel";

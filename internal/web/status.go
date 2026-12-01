@@ -272,7 +272,7 @@ func Collect(src Sources) Status {
 		st.Schedule = ScheduleStatus{
 			Configured: true,
 			Active:     cfg.Schedule.IsActive(now),
-			Window:     fmt.Sprintf("%s %s–%s %s", strings.Join(cfg.Schedule.Days, ", "), cfg.Schedule.StartTime, cfg.Schedule.EndTime, cfg.Schedule.Timezone),
+			Window:     fmt.Sprintf("%s, %s–%s (%s)", scheduleDays(cfg.Schedule.Days), cfg.Schedule.StartTime, cfg.Schedule.EndTime, cfg.Schedule.Timezone),
 		}
 		if !st.Schedule.Active {
 			if next := cfg.Schedule.NextWindowOpen(now); !next.IsZero() {
@@ -401,13 +401,21 @@ func repoColumns(repos []RepoItem) RepoColumns {
 		c.Issues = c.Issues || r.Issues != first.Issues
 	}
 	if !c.Mode {
-		c.Common = append(c.Common, "all "+first.Mode)
+		c.Common = append(c.Common, "All "+strings.ToLower(modeLabel(first.Mode)))
 	}
 	if !c.AutoMerge {
-		c.Common = append(c.Common, "auto-merge "+first.AutoMerge)
+		if first.AutoMerge == "off" {
+			c.Common = append(c.Common, "Auto-merge off")
+		} else {
+			c.Common = append(c.Common, "Auto-merge: "+first.AutoMerge)
+		}
 	}
 	if !c.Issues {
-		c.Common = append(c.Common, "issues "+first.Issues)
+		if first.Issues == "off" {
+			c.Common = append(c.Common, "Issues off")
+		} else {
+			c.Common = append(c.Common, "Issues for "+strings.TrimSuffix(first.Issues, "+")+" findings and above")
+		}
 	}
 	return c
 }
@@ -443,6 +451,35 @@ func pageState(st Status) PageState {
 		return PageState{Kind: "busy", Title: "● Polling" + suffix, Say: "Polling GitHub."}
 	}
 	return PageState{Kind: "idle", Title: "Idle" + suffix, Say: "Idle."}
+}
+
+// scheduleDays renders schedule days as "Mon–Fri" for a weekday run, or a
+// capitalised list ("Mon, Wed, Fri") otherwise.
+func scheduleDays(days []string) string {
+	if strings.Join(days, ",") == "mon,tue,wed,thu,fri" {
+		return "Mon–Fri"
+	}
+	out := make([]string, len(days))
+	for i, d := range days {
+		out[i] = capFirst(d)
+	}
+	return strings.Join(out, ", ")
+}
+
+// modeLabel is a repo mode as shown on the page.
+func modeLabel(mode string) string {
+	if mode == config.ModeLive {
+		return "Live"
+	}
+	return "Dry run"
+}
+
+// capFirst upper-cases the first letter of s.
+func capFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // prURL is the GitHub web URL of a pull request.

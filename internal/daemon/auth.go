@@ -35,7 +35,7 @@ func (a *authTracker) observe(r PollResult, notify *notifier.Dispatcher, now tim
 		a.err = r.AuthError
 	case r.LoggedIn && a.err != nil:
 		slog.Info("claude CLI login restored, reviews resumed", "down_for", now.Sub(a.since).Round(time.Second))
-		Activity.Add(activity.LevelOK, "", 0, "claude CLI login restored, reviews resumed")
+		Activity.Add(activity.LevelOK, "", 0, "Claude CLI login restored; reviews resumed")
 		a.err, a.since = nil, time.Time{}
 	}
 }

@@ -125,7 +125,7 @@ func registerRepoRoutes(mux *http.ServeMux, src Sources) {
 					return nil, fmt.Errorf("%s is already configured", repo.Name)
 				}
 				repo.TeamsWebhook = webhookURL
-				changed = []string{"added"}
+				changed = []string{"added in " + strings.ToLower(modeLabel(repo.Mode))}
 				return append(repos, repo), nil
 			}
 			if i < 0 {
@@ -149,7 +149,10 @@ func registerRepoRoutes(mux *http.ServeMux, src Sources) {
 			return
 		}
 		if len(changed) > 0 {
-			msg := "config: " + strings.Join(changed, ", ")
+			msg := "Settings changed: " + strings.Join(changed, ", ")
+			if form.New {
+				msg = "Repository " + changed[0]
+			}
 			slog.Info("repository config changed from the dashboard", "repo", repo.Name, "changed", strings.Join(changed, ","))
 			src.Activity.Add(activity.LevelInfo, repo.Name, 0, msg)
 		}
@@ -179,7 +182,7 @@ func registerRepoRoutes(mux *http.ServeMux, src Sources) {
 			return
 		}
 		slog.Info("repository removed from the dashboard", "repo", name)
-		src.Activity.Add(activity.LevelWarn, name, 0, "config: removed (review history is kept)")
+		src.Activity.Add(activity.LevelWarn, name, 0, "Repository removed; its review history is kept")
 		w.Header().Set("HX-Trigger", "config-saved")
 		fragment(w, "repo-saved", name)
 	})
@@ -275,7 +278,7 @@ func diffRepo(a, b config.RepoConfig) []string {
 		}
 	}
 	add(a.Path != b.Path, "path")
-	add(a.Mode != b.Mode, "mode → "+b.Mode)
+	add(a.Mode != b.Mode, "mode → "+strings.ToLower(modeLabel(b.Mode)))
 	add(a.ReviewOwnPRs != b.ReviewOwnPRs, "review own PRs")
 	add(a.ReviewInstructions != b.ReviewInstructions, "review instructions")
 	add(a.TeamsWebhook != b.TeamsWebhook, "Teams webhook")

@@ -123,7 +123,7 @@ func TestDescribeAttempt(t *testing.T) {
 	if got := DescribeAttempt(attemptAt(3, now), now); !strings.Contains(got, "parked") {
 		t.Errorf("got %q, want parked", got)
 	}
-	if got := DescribeAttempt(attemptAt(1, now.Add(-time.Hour)), now); got != "retrying next cycle" {
+	if got := DescribeAttempt(attemptAt(1, now.Add(-time.Hour)), now); got != "retrying on the next cycle" {
 		t.Errorf("got %q", got)
 	}
 }

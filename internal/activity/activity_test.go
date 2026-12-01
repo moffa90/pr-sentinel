@@ -40,7 +40,7 @@ func TestTracker_LifecycleAndSnapshot(t *testing.T) {
 	if len(s.Running) != 1 || s.Running[0].PRNumber != 1 {
 		t.Errorf("running = %+v, want only PR 1", s.Running)
 	}
-	if len(s.Events) != 3 || s.Events[0].Message != "failed" || s.Events[2].Message != "started follow-up: a" {
+	if len(s.Events) != 3 || s.Events[0].Message != "failed" || s.Events[2].Message != "Started follow-up review: a" {
 		t.Errorf("events = %+v, want the newest 3, newest first", s.Events)
 	}
 	if s.Cycle.Running || s.Cycle.LastResult != "1 reviewed" || s.Cycle.NextPollAt.IsZero() {

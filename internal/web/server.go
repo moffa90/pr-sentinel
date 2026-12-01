@@ -38,8 +38,17 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 	"hms":     func(t time.Time) string { return t.Local().Format("15:04:05") },
 	"rfc":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"prurl":   prURL,
-	"add":     func(a, b float64) float64 { return a + b },
-	"sub":     func(a, b float64) float64 { return a - b },
+	"mins":    func(sec int) string { return (time.Duration(sec) * time.Second).String() },
+	"kindLabel": func(k string) string {
+		if k == "follow-up" {
+			return "Follow-up"
+		}
+		return "Review"
+	},
+	"modeLabel": modeLabel,
+	"capFirst":  capFirst,
+	"add":       func(a, b float64) float64 { return a + b },
+	"sub":       func(a, b float64) float64 { return a - b },
 	"first": func(n int, events []activity.Event) []activity.Event {
 		if len(events) > n {
 			return events[:n]
@@ -86,7 +95,7 @@ func NewHandler(src Sources) http.Handler {
 			return
 		}
 		if src.RequestPoll() {
-			src.Activity.Add(activity.LevelInfo, "", 0, "poll cycle requested from the dashboard")
+			src.Activity.Add(activity.LevelInfo, "", 0, "Poll requested from the dashboard")
 		}
 		render("content")(w, r)
 	})
@@ -108,7 +117,7 @@ func NewHandler(src Sources) http.Handler {
 		}
 		if cleared {
 			slog.Info("failed review attempts cleared from the dashboard", "repo", repo, "pr", pr, "head", head)
-			src.Activity.Add(activity.LevelInfo, repo, pr, "unparked from the dashboard; retried on the next cycle")
+			src.Activity.Add(activity.LevelInfo, repo, pr, "Unparked from the dashboard; it will be retried on the next cycle")
 		}
 		render("content")(w, r)
 	})

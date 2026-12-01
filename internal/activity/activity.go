@@ -157,7 +157,11 @@ func (t *Tracker) ReviewStarted(r Run) {
 		r.StartedAt = t.now()
 	}
 	t.running[runKey{r.Repo, r.PRNumber}] = r
-	t.addLocked(Event{Level: LevelInfo, Repo: r.Repo, PRNumber: r.PRNumber, Message: "started " + r.Kind + ": " + r.Title})
+	kind := "review"
+	if r.Kind == "follow-up" {
+		kind = "follow-up review"
+	}
+	t.addLocked(Event{Level: LevelInfo, Repo: r.Repo, PRNumber: r.PRNumber, Message: "Started " + kind + ": " + r.Title})
 }
 
 // ReviewEnded removes a model run from the in-progress list. The outcome is

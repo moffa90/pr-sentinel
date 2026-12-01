@@ -84,7 +84,7 @@ func TestStatusPage_ShowsDataAndEscapesIt(t *testing.T) {
 		"Claude CLI is not logged in",
 		"https://github.com/o/r/pull/7",
 		"o/r#8", "parked", "abcdef1", "claude exited with error: boom",
-		"approved", "1 <small>/ 200", "✕ Claude login needed", "auto-merge squash",
+		"approved", "1 <small>/ 200", "✕ Claude login needed", "Auto-merge: squash",
 		"&lt;script&gt;",
 		"squash",
 	} {
@@ -279,7 +279,7 @@ func TestActionPoll(t *testing.T) {
 	src.RequestPoll = func() bool { requests++; return true }
 	h := NewHandler(src)
 
-	if rec := post(t, h, "/actions/poll", nil, htmxSameOrigin); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "poll cycle requested") {
+	if rec := post(t, h, "/actions/poll", nil, htmxSameOrigin); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Poll requested") {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
 	}
 	if requests != 1 {

@@ -171,7 +171,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 	Activity.CycleStarted()
 	defer func() {
 		Activity.Queued(0)
-		Activity.CycleFinished(fmt.Sprintf("%d reviewed, %d skipped, %d errors", result.Reviewed, result.Skipped, result.Errors))
+		Activity.CycleFinished(fmt.Sprintf("%d reviewed, %d skipped, %d error%s", result.Reviewed, result.Skipped, result.Errors, pluralS(result.Errors)))
 	}()
 
 	now := time.Now()
@@ -192,7 +192,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 		prs, followUpCandidates, err := fetcher.FetchOpenPRs(repo.Name, opts.GitHubUser, repo.ReviewOwnPRs)
 		if err != nil {
 			slog.Error("failed to fetch PRs", "repo", repo.Name, "error", err)
-			Activity.Add(activity.LevelError, repo.Name, 0, "fetching PRs failed: "+err.Error())
+			Activity.Add(activity.LevelError, repo.Name, 0, "Fetching PRs failed: "+err.Error())
 			result.Errors++
 			continue
 		}
@@ -451,7 +451,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			slog.Debug("review refused, claude CLI not logged in", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", o.result.Error)
 			if result.AuthError == nil {
 				result.AuthError = o.result.Error
-				Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "claude CLI is not logged in; reviews paused")
+				Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "Claude CLI is not logged in; reviews are paused")
 			}
 			settleAttempt(store, o.work, o.result.Error)
 			if err := store.DecrementDailyCount(o.day); err != nil {
@@ -465,7 +465,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 		}
 		if o.result.Error != nil {
 			slog.Error("review failed", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", o.result.Error)
-			Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "review failed: "+o.result.Error.Error())
+			Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "Review failed: "+o.result.Error.Error())
 			settleAttempt(store, o.work, o.result.Error)
 			result.Errors++
 			continue
@@ -474,7 +474,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 		po, err := ProcessReview(store, notify, opts, o.work.repo, o.work.pr, o.result)
 		if err != nil {
 			slog.Error("failed to publish review", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", err)
-			Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "publishing failed: "+err.Error())
+			Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "Publishing failed: "+err.Error())
 			finishAttempt(store, o.work, err)
 			result.Errors++
 			continue
@@ -507,15 +507,34 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 // outcomeMessage summarises a published review for the activity feed. Cost is
 // left out: the dashboard doesn't show it (the daemon log still has it).
 func outcomeMessage(o reviewOutcome, posted bool) string {
-	verb := "reviewed (dry-run)"
+	msg := "Reviewed in dry run (not posted)"
 	if posted {
-		verb = "posted review"
+		msg = "Posted review"
 	}
-	msg := verb
 	if r := o.result.Review; r != nil {
-		msg += fmt.Sprintf(": %s, %s", r.Verdict, r.FindingsSummary())
+		msg += fmt.Sprintf(": %s · %s", verdictLabel(r.Verdict), r.FindingsSummary())
 	}
-	return msg + fmt.Sprintf(" · %s", o.result.Duration.Round(time.Second))
+	return msg + fmt.Sprintf(" · took %s", o.result.Duration.Round(time.Second))
+}
+
+// verdictLabel is a verdict as people read it.
+func verdictLabel(v reviewer.Verdict) string {
+	switch v {
+	case reviewer.VerdictApprove:
+		return "Approved"
+	case reviewer.VerdictRequestChanges:
+		return "Changes requested"
+	default:
+		return "Comment"
+	}
+}
+
+// pluralS is "s" unless n is 1.
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
 
 // detectClosedPRs checks if any tracked PRs in the DB are no longer open.
@@ -588,7 +607,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 			if !cfg.Schedule.IsActive(now) {
 				next := cfg.Schedule.NextWindowOpen(now)
 				if !wasOutsideSchedule {
-					Activity.Add(activity.LevelInfo, "", 0, "schedule window closed, polling paused")
+					Activity.Add(activity.LevelInfo, "", 0, "Schedule window closed; polling paused")
 					if !next.IsZero() {
 						slog.Info("schedule window closed, pausing", "next_open", next.Format("Mon 15:04 MST"))
 					} else {
@@ -618,7 +637,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 
 			if wasOutsideSchedule {
 				slog.Info("schedule window open, resuming polls")
-				Activity.Add(activity.LevelInfo, "", 0, "schedule window open, polling resumed")
+				Activity.Add(activity.LevelInfo, "", 0, "Schedule window open; polling resumed")
 				wasOutsideSchedule = false
 			}
 		}
@@ -647,7 +666,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 		}
 	}
 
-	Activity.Add(activity.LevelInfo, "", 0, "daemon started")
+	Activity.Add(activity.LevelInfo, "", 0, "Daemon started")
 
 	// Run immediately on start.
 	runCycle(false)

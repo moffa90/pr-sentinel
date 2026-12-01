@@ -109,7 +109,7 @@ func TestRepoSave_EditKeepsWebhookAndComments(t *testing.T) {
 	if !strings.Contains(string(data), "# keep me") {
 		t.Error("comment lost")
 	}
-	if ev := src.Activity.Snapshot().Events; len(ev) != 1 || strings.Contains(ev[0].Message, "secret") || !strings.Contains(ev[0].Message, "mode → dry-run") {
+	if ev := src.Activity.Snapshot().Events; len(ev) != 1 || strings.Contains(ev[0].Message, "secret") || !strings.Contains(ev[0].Message, "mode → dry run") {
 		t.Errorf("feed = %+v", ev)
 	}
 }

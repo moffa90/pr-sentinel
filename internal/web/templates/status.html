@@ -129,6 +129,8 @@ body.offline #live-root { opacity: .55; filter: grayscale(.6); transition: opaci
   .a-repos th:nth-child(n+4), .a-repos td:nth-child(n+4) { display: none; }
   .a-repos .repo-bar { min-width: 0; }
   .a-repos .repo-bar .track { display: none; }
+  .a-repos th:nth-child(1) { width: 58%; }
+  .a-repos th:nth-child(2) { width: 16%; }
   .a-repos th, .a-repos td { padding: 8px 10px; }
   .layout > .a-feed { grid-column: 3; }
 }
@@ -172,7 +174,7 @@ td.nowrap { white-space: nowrap; }
 .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .chart-scroll { overflow-x: auto; }
-.chart { width: 100%; min-width: 620px; height: auto; display: block; }
+.chart { width: 100%; min-width: 520px; height: auto; display: block; }
 .chart .grid-l { stroke: var(--line); stroke-width: 1; shape-rendering: crispEdges; }
 .chart .base-l { stroke: var(--muted); stroke-opacity: .5; stroke-width: 1; shape-rendering: crispEdges; }
 .chart text { fill: var(--muted); font-size: 12px; font-family: inherit; }
@@ -196,7 +198,13 @@ details.fold > summary h2::before { content: "▸"; display: inline-block; width
 details.fold[open] > summary h2::before { transform: rotate(90deg); }
 
 /* repos */
-.repo-bar { display: flex; align-items: center; gap: 8px; min-width: 120px; }
+.repo-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.a-repos .table-wrap { overflow-x: visible; }
+.a-repos table { table-layout: fixed; }
+.a-repos th:nth-child(1) { width: 42%; }
+.a-repos th:nth-child(2) { width: 28%; }
+.a-repos td.repo-name { overflow-wrap: anywhere; }
+.a-repos td.repo-name .btn.icon { white-space: nowrap; }
 .repo-bar .track { flex: 1; height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; }
 .repo-bar .track span { display: block; height: 100%; background: var(--link); border-radius: 3px; transition: width .6s ease; }
 .repo-bar b { font-weight: 600; min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
@@ -238,6 +246,13 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* narrow screens: repository, reviews and last review only, like the wide rail */
+@media (max-width: 760px) {
+  .a-repos th:nth-child(n+4), .a-repos td:nth-child(n+4) { display: none; }
+  .a-repos .repo-bar .track { display: none; }
+  .a-repos th:nth-child(1) { width: 58%; }
+  .a-repos th:nth-child(2) { width: 16%; }
+}
 @media (max-width: 600px) {
   .topbar .brand .tag { display: none; }
   th, td { padding: 8px 10px; }
@@ -252,7 +267,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
     <h1>pr-sentinel</h1>
   </div>
-  <span id="conn" class="conn">connecting</span>
+  <span id="conn" class="conn">Connecting…</span>
 </div>
 <div id="offline" class="banner bad" role="alert">
   <span class="ic" aria-hidden="true">✕</span>
@@ -302,10 +317,10 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
       {{if .HasLive}}{{with .Live}}
         {{if .Cycle.Running}}
           <div class="hero-title">{{if .Cycle.Polling}}Checking {{.Cycle.Polling}}…{{else if .Running}}Reviewing {{len .Running}} PR{{if ne (len .Running) 1}}s{{end}}{{else}}Publishing results…{{end}}</div>
-          <div class="hero-sub">Cycle {{.Cycle.Number}} · started <span data-since="{{rfc .Cycle.StartedAt}}">…</span> ago{{if .Cycle.Queued}} · {{.Cycle.Queued}} queued{{end}}</div>
+          <div class="hero-sub">Cycle {{.Cycle.Number}} · started <span data-since="{{rfc .Cycle.StartedAt}}">…</span> ago{{if .Cycle.Queued}} · {{.Cycle.Queued}} queued this cycle{{end}}</div>
         {{else if .Cycle.Number}}
-          <div class="hero-title {{if eq $k "bad"}}bad{{else if eq $k "warn"}}warn{{end}}">Idle{{if not .Cycle.NextPollAt.IsZero}} · next check <span data-until="{{rfc .Cycle.NextPollAt}}">soon</span>{{end}}</div>
-          <div class="hero-sub">Last cycle at {{hms .Cycle.FinishedAt}}: {{.Cycle.LastResult}}</div>
+          <div class="hero-title {{if eq $k "bad"}}bad{{else if eq $k "warn"}}warn{{end}}">Idle{{if not .Cycle.NextPollAt.IsZero}} · Next check <span data-until="{{rfc .Cycle.NextPollAt}}">soon</span>{{end}}</div>
+          <div class="hero-sub">Last cycle finished at {{hms .Cycle.FinishedAt}}: {{.Cycle.LastResult}}</div>
         {{else}}
           <div class="hero-title">Starting up…</div>
           <div class="hero-sub">Waiting for the first poll cycle</div>
@@ -325,16 +340,16 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
   <div class="kpis">
     <div class="kpi">
       <div class="label">Daemon</div>
-      {{if not .Daemon.Known}}<div class="value muted">? unknown</div><div class="detail">No health file yet</div>
+      {{if not .Daemon.Known}}<div class="value muted">? Unknown</div><div class="detail">No health file yet</div>
       {{else}}
-        <div class="value">{{if .Login.Error}}<span class="state-bad">✕ login needed</span>{{else if .Daemon.Stale}}<span class="state-bad">✕ stalled</span>{{else if gt .Daemon.LastErrors 0}}<span class="state-warn">! {{.Daemon.LastErrors}} error{{if ne .Daemon.LastErrors 1}}s{{end}} last cycle</span>{{else}}<span class="state-ok">✓ healthy</span>{{end}}</div>
+        <div class="value">{{if .Login.Error}}<span class="state-bad">✕ Login needed</span>{{else if .Daemon.Stale}}<span class="state-bad">✕ Stalled</span>{{else if gt .Daemon.LastErrors 0}}<span class="state-warn">! {{.Daemon.LastErrors}} error{{if ne .Daemon.LastErrors 1}}s{{end}} in the last cycle</span>{{else}}<span class="state-ok">✓ Healthy</span>{{end}}</div>
         <div class="detail">Last poll {{ago .Daemon.LastPoll}}</div>
       {{end}}
     </div>
     <div class="kpi">
       <div class="label">Needs attention</div>
       {{if .Attention}}<div class="value"><a href="#attention" class="state-warn">⚠ {{len .Attention}} PR{{if ne (len .Attention) 1}}s{{end}}</a></div><div class="detail">Failed review runs</div>
-      {{else}}<div class="value state-ok">✓ no failures</div><div class="detail">All runs succeeded</div>{{end}}
+      {{else}}<div class="value state-ok">✓ None</div><div class="detail">No failed review runs</div>{{end}}
     </div>
     <div class="kpi">
       <div class="label">Model runs today</div>
@@ -343,9 +358,9 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
       <div class="detail">Resets <span data-until="{{rfc .Today.ResetsAt}}">at midnight UTC</span></div>
     </div>
     <div class="kpi">
-      <div class="label">Reviews · {{.History.Days}} days</div>
+      <div class="label">Reviews, last {{.History.Days}} days</div>
       <div class="value">{{.History.Reviews}}</div>
-      <div class="detail vmix"><span><i class="mark m-approve"></i>{{.History.Approved}} approved</span><span><i class="mark m-comment"></i>{{.History.Commented}} comment</span><span><i class="mark m-changes"></i>{{.History.ChangesReq}} changes</span></div>
+      <div class="detail vmix"><span><i class="mark m-approve"></i>{{.History.Approved}} approved</span><span><i class="mark m-comment"></i>{{.History.Commented}} commented</span><span><i class="mark m-changes"></i>{{.History.ChangesReq}} changes requested</span></div>
     </div>
     <div class="kpi">
       <div class="label">Schedule</div>
@@ -359,7 +374,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 <div class="layout">
   {{if .Attention}}
   <section class="panel a-attn" id="attention">
-    <div class="ph"><h2>Needs attention <span class="count">({{len .Attention}})</span></h2><span class="hint">failed review runs</span></div>
+    <div class="ph"><h2>Needs attention <span class="count">({{len .Attention}})</span></h2><span class="hint">Failed review runs</span></div>
     <div class="table-wrap">
     <table>
       <thead><tr><th>PR</th><th>Status</th><th>Last error</th><th></th></tr></thead>
@@ -367,9 +382,9 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
       {{range .Attention}}
       <tr id="att-{{.PRNumber}}-{{short .HeadOID}}">
         <td class="nowrap"><a href="{{.URL}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a>
-          <div class="sub">{{if .Title}}{{.Title}}{{else}}head {{short .HeadOID}}{{end}}</div></td>
-        <td>{{if .Parked}}<span class="pill bad">✕ parked</span>{{else}}<span class="pill warn">↻ retrying</span>{{end}}
-          <div class="sub">{{.Attempts}} failed · {{.Next}}</div><div class="sub">last try {{ago .LastAttempt}}</div></td>
+          <div class="sub">{{if .Title}}{{.Title}}{{else}}Head {{short .HeadOID}}{{end}}</div></td>
+        <td>{{if .Parked}}<span class="pill bad">✕ Parked</span>{{else}}<span class="pill warn">↻ Retrying</span>{{end}}
+          <div class="sub">{{.Attempts}} failed attempt{{if ne .Attempts 1}}s{{end}} · {{.Next}}</div><div class="sub">Last try {{ago .LastAttempt}}</div></td>
         <td class="error mono">{{.LastError}}</td>
         <td class="nowrap">
           <form hx-post="/actions/retry" hx-target="#live-root" hx-swap="morph:innerHTML" style="margin: 0;"
@@ -388,17 +403,17 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 
   {{if .HasLive}}{{if .Live.Running}}{{$timeout := .ReviewTimeoutSeconds}}
   <section class="panel a-prog" id="in-progress">
-    <div class="ph"><h2>In progress <span class="count">({{len .Live.Running}})</span></h2><span class="hint">timeout {{$timeout}}s</span></div>
+    <div class="ph"><h2>In progress <span class="count">({{len .Live.Running}})</span></h2><span class="hint">Timeout {{mins $timeout}}</span></div>
     <div class="runs">
       {{range .Live.Running}}
       <div class="run" id="run-{{.PRNumber}}-{{.StartedAt.Unix}}">
         <div class="run-top">
           <a href="{{prurl .Repo .PRNumber}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a>
-          <span class="pill neutral">{{.Kind}}</span>
+          <span class="pill neutral">{{kindLabel .Kind}}</span>
         </div>
         <div class="run-title" title="{{.Title}}">{{.Title}}</div>
         <div class="progress" data-progress-since="{{rfc .StartedAt}}" data-progress-total="{{$timeout}}" role="progressbar" aria-label="Share of the review timeout used"><span></span></div>
-        <div class="run-top sub" style="margin-top: 6px;"><span>running <span data-since="{{rfc .StartedAt}}">…</span></span></div>
+        <div class="run-top sub" style="margin-top: 6px;"><span>Running for <span data-since="{{rfc .StartedAt}}">…</span></span></div>
       </div>
       {{end}}
     </div>
@@ -407,7 +422,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 
   {{if .HasLive}}
   <section class="panel a-feed feed-panel" id="feed">
-    <div class="ph"><h2>Live feed</h2><span class="hint">since the daemon started</span></div>
+    <div class="ph"><h2>Live feed</h2><span class="hint">Since the daemon started</span></div>
     {{if .Live.Events}}
     <ul class="feed" role="log" aria-label="Live activity">
     {{range first 80 .Live.Events}}
@@ -429,7 +444,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
   {{end}}
 
   <section class="panel a-chart" id="c-reviews">
-    <div class="ph"><h2>Reviews per day</h2><span class="hint">last {{.History.Days}} days · UTC</span></div>
+    <div class="ph"><h2>Reviews per day</h2><span class="hint">Last {{.History.Days}} days (UTC)</span></div>
     <div class="chart-body">
       {{with .History.ReviewChart}}
       <div class="legend">{{range .Legend}}<span><i class="{{.Class}}"></i>{{.Label}}</span>{{end}}</div>
@@ -448,7 +463,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 
   <section class="panel a-recent" id="recent">
     <details class="fold" id="d-reviews">
-      <summary class="ph"><h2>Recent reviews <span class="count">({{len .Reviews}})</span></h2><span class="hint">click to expand</span></summary>
+      <summary class="ph"><h2>Recent reviews <span class="count">({{len .Reviews}})</span></h2><span class="hint">Click to expand</span></summary>
       {{if .Reviews}}
       <div class="table-wrap">
       <table>
@@ -458,12 +473,12 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
         <tr>
           <td class="nowrap" title="{{clock .ReviewedAt}}">{{ago .ReviewedAt}}</td>
           <td><a href="{{.URL}}" rel="noreferrer">{{.Repo}}#{{.PRNumber}}</a><div class="sub title">{{.Title}} · {{.Author}}</div></td>
-          <td>{{if eq .Verdict "approve"}}<span class="pill approve">✓ approved</span>
-              {{else if eq .Verdict "request-changes"}}<span class="pill changes">✕ changes</span>
-              {{else if eq .Verdict "comment"}}<span class="pill comment">… comment</span>
+          <td>{{if eq .Verdict "approve"}}<span class="pill approve">✓ Approved</span>
+              {{else if eq .Verdict "request-changes"}}<span class="pill changes">✕ Changes requested</span>
+              {{else if eq .Verdict "comment"}}<span class="pill comment">… Comment</span>
               {{else}}<span class="muted">—</span>{{end}}</td>
           <td>{{.Findings}}</td>
-          <td class="nowrap">{{.Mode}}{{if not .Posted}} <span class="muted">(not posted)</span>{{end}}</td>
+          <td class="nowrap">{{modeLabel .Mode}}{{if not .Posted}} <span class="muted">(not posted)</span>{{end}}</td>
         </tr>
         {{end}}
         </tbody>
@@ -477,7 +492,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 
   <section class="panel a-repos" id="repos">
     <div class="ph"><h2>Repositories <span class="count">({{len .Repos}})</span></h2>
-      {{if .CanEdit}}<button type="button" class="btn sm" hx-get="/repos/add" hx-target="#editor-body">+ Add</button>{{else}}<span class="hint">by reviews, {{.History.Days}} days</span>{{end}}</div>
+      {{if .CanEdit}}<button type="button" class="btn sm" hx-get="/repos/add" hx-target="#editor-body">+ Add repository</button>{{else}}<span class="hint">Sorted by reviews in the last {{.History.Days}} days</span>{{end}}</div>
     {{with .RepoColumns.Common}}<div class="repo-common">{{range $i, $c := .}}{{if $i}} · {{end}}{{$c}}{{end}}</div>{{end}}
     {{if .Repos}}
     {{$cols := .RepoColumns}}
@@ -487,13 +502,13 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
       <tbody>
       {{range .Repos}}
       <tr{{if eq .Reviews 0}} class="zero"{{end}}>
-        <td class="nowrap"><a href="https://github.com/{{.Name}}/pulls" rel="noreferrer">{{.Name}}</a>{{if $.CanEdit}}
+        <td class="repo-name"><a href="https://github.com/{{.Name}}/pulls" rel="noreferrer">{{.Name}}</a>{{if $.CanEdit}}
           <button type="button" class="btn icon" hx-get="/repos/form?name={{urlquery .Name}}" hx-target="#editor-body" aria-label="Edit {{.Name}}" title="Edit settings">✎</button>{{end}}</td>
         <td><div class="repo-bar"><div class="track"><span style="width: {{.BarPct}}%"></span></div><b>{{.Reviews}}</b></div></td>
-        <td class="nowrap">{{if .LastReviewed.IsZero}}never{{else}}<span title="{{clock .LastReviewed}}">{{ago .LastReviewed}}</span>{{end}}</td>
-        {{if $cols.Mode}}<td>{{.Mode}}</td>{{end}}
-        {{if $cols.AutoMerge}}<td>{{.AutoMerge}}</td>{{end}}
-        {{if $cols.Issues}}<td>{{.Issues}}</td>{{end}}
+        <td class="nowrap">{{if .LastReviewed.IsZero}}Never{{else}}<span title="{{clock .LastReviewed}}">{{ago .LastReviewed}}</span>{{end}}</td>
+        {{if $cols.Mode}}<td>{{modeLabel .Mode}}</td>{{end}}
+        {{if $cols.AutoMerge}}<td>{{capFirst .AutoMerge}}</td>{{end}}
+        {{if $cols.Issues}}<td>{{capFirst .Issues}}</td>{{end}}
       </tr>
       {{end}}
       </tbody>
@@ -505,7 +520,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
   </section>
 </div>
 
-<footer>Read-only except for the buttons · JSON at <a href="/api/status">/api/status</a></footer>
+<footer>The same data is available as JSON at <a href="/api/status">/api/status</a>.</footer>
 {{end}}
 
 {{define "chart"}}
