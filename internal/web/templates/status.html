@@ -424,7 +424,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 
   {{if .HasLive}}{{if .Live.Running}}{{$timeout := .ReviewTimeoutSeconds}}
   <section class="panel a-prog" id="in-progress">
-    <div class="ph"><h2>In progress <span class="count">({{len .Live.Running}})</span></h2><span class="hint">Timeout {{mins $timeout}}</span></div>
+    <div class="ph"><h2>In progress <span class="count">({{len .Live.Running}})</span></h2><span class="hint">Timeout {{duration $timeout}}</span></div>
     <div class="runs">
       {{range .Live.Running}}
       <div class="run" id="run-{{.PRNumber}}-{{.StartedAt.Unix}}">

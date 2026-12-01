@@ -30,15 +30,15 @@ var staticFS embed.FS
 const refreshSeconds = 30
 
 var statusTemplate = template.Must(template.New("status.html").Funcs(template.FuncMap{
-	"ago":     ago,
-	"clock":   clock,
-	"short":   shortSHA,
-	"money":   func(v float64) string { return fmt.Sprintf("$%.2f", v) },
-	"refresh": func() int { return refreshSeconds },
-	"hms":     func(t time.Time) string { return t.Local().Format("15:04:05") },
-	"rfc":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-	"prurl":   prURL,
-	"mins":    shortDuration,
+	"ago":      ago,
+	"clock":    clock,
+	"short":    shortSHA,
+	"money":    func(v float64) string { return fmt.Sprintf("$%.2f", v) },
+	"refresh":  func() int { return refreshSeconds },
+	"hms":      func(t time.Time) string { return t.Local().Format("15:04:05") },
+	"rfc":      func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+	"prurl":    prURL,
+	"duration": shortDuration,
 	"kindLabel": func(k string) string {
 		if k == "follow-up" {
 			return "Follow-up"
@@ -230,7 +230,9 @@ func Serve(ctx context.Context, addr string, h http.Handler) error {
 	return nil
 }
 
-// shortDuration renders seconds as "45s", "15m" or "1h30m".
+// shortDuration renders seconds compactly: "45s", "15m", "1h30m". Above a
+// minute it rounds down to whole minutes (90s is "1m"); it is used for
+// configured timeouts, which are whole minutes.
 func shortDuration(sec int) string {
 	d := time.Duration(sec) * time.Second
 	switch {
