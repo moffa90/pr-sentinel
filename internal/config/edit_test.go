@@ -123,3 +123,22 @@ func TestUpdateRepos_RefusesStaleHashAndInvalidConfig(t *testing.T) {
 		t.Errorf("edit error not returned: %v", err)
 	}
 }
+
+func TestUpdateReposAs_SeparateBackups(t *testing.T) {
+	path, h := writeFixture(t)
+	if _, err := UpdateReposAs(path, h, "cli", func(rs []RepoConfig) ([]RepoConfig, error) {
+		rs[0].Mode = ModeDryRun
+		return rs, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path + ".bak-cli"); err != nil {
+		t.Errorf("cli backup missing: %v", err)
+	}
+	if _, err := os.Stat(path + ".bak-web"); !os.IsNotExist(err) {
+		t.Errorf("a cli edit must not write the web backup (err=%v)", err)
+	}
+	if _, err := UpdateReposAs(path, h, "../x", func(rs []RepoConfig) ([]RepoConfig, error) { return rs, nil }); err == nil {
+		t.Error("a path-like backup name must be refused")
+	}
+}

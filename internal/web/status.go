@@ -49,13 +49,15 @@ type Status struct {
 	Live        activity.Snapshot `json:"live"`
 	Daemon      DaemonStatus      `json:"daemon"`
 	Login       LoginStatus       `json:"login"`
-	Schedule    ScheduleStatus    `json:"schedule"`
-	Today       TodayStatus       `json:"today"`
-	Attention   []AttentionItem   `json:"attention"`
-	Reviews     []ReviewItem      `json:"reviews"`
-	Repos       []RepoItem        `json:"repos"`
-	CanPoll     bool              `json:"-"`
-	CanEdit     bool              `json:"-"`
+	// Limit is a usage-limit pause, shaped like Login.
+	Limit     LoginStatus     `json:"limit"`
+	Schedule  ScheduleStatus  `json:"schedule"`
+	Today     TodayStatus     `json:"today"`
+	Attention []AttentionItem `json:"attention"`
+	Reviews   []ReviewItem    `json:"reviews"`
+	Repos     []RepoItem      `json:"repos"`
+	CanPoll   bool            `json:"-"`
+	CanEdit   bool            `json:"-"`
 	// RepoColumns drives which repo settings get their own column.
 	RepoColumns RepoColumns `json:"-"`
 	State       PageState   `json:"state"`
@@ -269,6 +271,9 @@ func Collect(src Sources) Status {
 		if h.ClaudeAuthError != "" {
 			st.Login = LoginStatus{Error: h.ClaudeAuthError, Since: h.ClaudeAuthErrorSince, Hint: reviewer.LoginHint}
 		}
+		if h.ClaudeLimitError != "" {
+			st.Limit = LoginStatus{Error: h.ClaudeLimitError, Since: h.ClaudeLimitErrorSince, Hint: reviewer.UsageLimitHint}
+		}
 	}
 
 	if !cfg.Schedule.IsEmpty() {
@@ -431,6 +436,8 @@ func pageState(st Status) PageState {
 		return PageState{Kind: "bad", Title: "✕ Claude login needed" + suffix, Say: "Claude CLI is not logged in; reviews are paused."}
 	case st.Daemon.Known && st.Daemon.Stale:
 		return PageState{Kind: "bad", Title: "✕ Daemon stalled" + suffix, Say: "The daemon has stopped polling."}
+	case st.Limit.Error != "":
+		return PageState{Kind: "warn", Title: "❚❚ Usage limit reached" + suffix, Say: "Claude usage limit reached; reviews are paused until it resets."}
 	}
 	parked := 0
 	for _, a := range st.Attention {

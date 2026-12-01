@@ -305,6 +305,17 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 </section>
 {{end}}{{end}}
 
+{{with .Limit}}{{if .Error}}
+<section class="banner warn" role="alert" id="b-limit">
+  <span class="ic" aria-hidden="true">❚❚</span>
+  <div>
+    <strong>Claude usage limit reached. Reviews are paused{{with .Since}} since {{clock .}}{{end}}.</strong>
+    <p>Nothing to do: {{.Hint}}. Paused runs aren't charged and don't count toward parking.</p>
+    <pre>{{.Error}}</pre>
+  </div>
+</section>
+{{end}}{{end}}
+
 {{if and .Daemon.Known .Daemon.Stale}}
 <section class="banner warn" role="alert" id="b-stale">
   <span class="ic" aria-hidden="true">!</span>
@@ -348,9 +359,9 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
       <div class="label">Daemon</div>
       {{if not .Daemon.Known}}<div class="value muted">? Unknown</div><div class="detail">No health file yet</div>
       {{else}}
-        <div class="value">{{if .Login.Error}}<span class="state-bad">✕ Login needed</span>{{else if .Daemon.Stale}}<span class="state-bad">✕ Stalled</span>{{else if gt .Daemon.LastErrors 0}}<span class="state-warn">! {{.Daemon.LastErrors}} error{{if ne .Daemon.LastErrors 1}}s{{end}} in the last cycle</span>{{else}}<span class="state-ok">✓ Healthy</span>{{end}}</div>
+        <div class="value">{{if .Login.Error}}<span class="state-bad">✕ Login needed</span>{{else if .Daemon.Stale}}<span class="state-bad">✕ Stalled</span>{{else if .Limit.Error}}<span class="state-warn">❚❚ Usage limit reached</span>{{else if gt .Daemon.LastErrors 0}}<span class="state-warn">! {{.Daemon.LastErrors}} error{{if ne .Daemon.LastErrors 1}}s{{end}} in the last cycle</span>{{else}}<span class="state-ok">✓ Healthy</span>{{end}}</div>
         <div class="detail">Last poll {{ago .Daemon.LastPoll}}</div>
-        {{if and (gt .Daemon.LastErrors 0) (not .Login.Error) (not .Daemon.Stale)}}
+        {{if and (gt .Daemon.LastErrors 0) (not .Login.Error) (not .Daemon.Stale) (not .Limit.Error)}}
         <details class="kpi-errors" id="d-cycle-errors">
           <summary>{{if .Daemon.Failures}}Show what failed{{else}}Details{{end}}</summary>
           {{if .Daemon.Failures}}

@@ -417,3 +417,18 @@ func TestDaemonCardListsLastCycleFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageLimitBanner(t *testing.T) {
+	since := time.Now().Add(-time.Hour)
+	src := testSources(t, daemon.HealthStatus{LastPoll: time.Now(), ClaudeLimitError: "claude usage limit reached: You've hit your 5-hour limit", ClaudeLimitErrorSince: &since}, nil)
+	st := Collect(src)
+	if st.State.Kind != "warn" || !strings.Contains(st.State.Title, "Usage limit") {
+		t.Errorf("state = %+v", st.State)
+	}
+	body := get(t, NewHandler(src), "/", "127.0.0.1").Body.String()
+	for _, want := range []string{"Claude usage limit reached. Reviews are paused", "resume by themselves", "❚❚ Usage limit reached"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page is missing %q", want)
+		}
+	}
+}

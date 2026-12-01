@@ -50,6 +50,12 @@ type PollResult struct {
 	// AuthError is the first review error this cycle that wraps
 	// reviewer.ErrNotLoggedIn; nil when the claude CLI was never refused.
 	AuthError error
+	// LimitError is the first review error this cycle that wraps
+	// reviewer.ErrUsageLimit.
+	LimitError error
+	// Ran is true when at least one claude run this cycle reached the model
+	// (it succeeded or failed for a reason other than a refusal).
+	Ran bool
 	// LoggedIn is true when at least one claude run this cycle got past
 	// authentication (it succeeded or failed for another reason).
 	LoggedIn bool
@@ -434,12 +440,14 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			Activity.ReviewStarted(activity.Run{Repo: w.repo.Name, PRNumber: w.pr.Number, Title: w.pr.Title, Kind: w.kind})
 			rr := runReview(ctx, w.repoPath, w.prompt, opts.ReviewInstructions, w.repo.ReviewInstructions, opts.ReviewTimeout, opts.Model)
 			Activity.ReviewEnded(w.repo.Name, w.pr.Number)
-			if errors.Is(rr.Error, reviewer.ErrNotLoggedIn) {
-				loggedOut.Store(true)
+			if reviewer.Blocked(rr.Error) {
+				loggedOut.Store(true) // logged out or over the usage limit: the rest would fail too
 			}
 			switch {
 			case rr.Error != nil:
-				slog.Info("review complete", "repo", w.repo.Name, "pr", w.pr.Number, "duration", rr.Duration.Round(time.Second))
+				// A failed run can still have spent money (e.g. an error after
+				// tokens were used); log it so the spend is on record.
+				slog.Info("review complete", "repo", w.repo.Name, "pr", w.pr.Number, "duration", rr.Duration.Round(time.Second), "cost_usd", rr.CostUSD, "models", strings.Join(rr.Models, ","))
 			case rr.Review != nil:
 				slog.Info("review complete", "repo", w.repo.Name, "pr", w.pr.Number, "duration", rr.Duration.Round(time.Second), "verdict", rr.Review.Verdict, "findings", rr.Review.FindingsSummary(), "cost_usd", rr.CostUSD, "models", strings.Join(rr.Models, ","))
 			default:
@@ -462,15 +470,30 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 			result.Skipped++
 			continue
 		}
-		if errors.Is(o.result.Error, reviewer.ErrNotLoggedIn) {
-			// The CLI refused before any model ran: nothing was spent and
-			// nothing was learned about the PR, so neither the budget nor the
-			// PR's attempt count should move. The daemon logs and notifies
-			// once per outage (RunDaemon), not once per PR.
-			slog.Debug("review refused, claude CLI not logged in", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", o.result.Error)
-			if result.AuthError == nil {
-				result.AuthError = o.result.Error
-				Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "Claude CLI is not logged in; reviews are paused")
+		if reviewer.Blocked(o.result.Error) {
+			// The CLI refused before any model ran (logged out, or over the
+			// usage limit): nothing was spent and nothing was learned about
+			// the PR, so neither the budget nor the PR's attempt count should
+			// move. The daemon logs and notifies once per outage (RunDaemon),
+			// not once per PR.
+			slog.Debug("review refused by the claude CLI", "repo", o.work.repo.Name, "pr", o.work.pr.Number, "error", o.result.Error)
+			switch {
+			case errors.Is(o.result.Error, reviewer.ErrNotLoggedIn):
+				if result.AuthError == nil {
+					result.AuthError = o.result.Error
+					Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "Claude CLI is not logged in; reviews are paused")
+				}
+			default:
+				// The CLI checks the login before the quota, so a quota
+				// refusal proves the login works. ErrUsageLimit is only set
+				// for the specific quota wording on a run that spent nothing
+				// (reviewer.IsUsageLimitMessage, cliError), so a stray
+				// message can't clear a real login outage.
+				result.LoggedIn = true
+				if result.LimitError == nil {
+					result.LimitError = o.result.Error
+					Activity.Add(activity.LevelWarn, o.work.repo.Name, o.work.pr.Number, "Claude usage limit reached; reviews are paused until it resets")
+				}
 			}
 			settleAttempt(store, o.work, o.result.Error)
 			if err := store.DecrementDailyCount(o.day); err != nil {
@@ -481,6 +504,7 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 		}
 		if !errors.Is(o.result.Error, context.Canceled) {
 			result.LoggedIn = true
+			result.Ran = true
 		}
 		if errors.Is(o.result.Error, context.Canceled) {
 			// Cut short by shutdown: settleAttempt keeps it from counting
@@ -747,11 +771,12 @@ func BuildNotifier(cfg config.Config) *notifier.Dispatcher {
 
 // settleAttempt records a run that failed. A run cancelled by daemon shutdown
 // (the reviewer wraps context.Canceled) or refused because the claude CLI
-// isn't logged in (reviewer.ErrNotLoggedIn) says nothing about the PR: it is
-// reverted from the attempt count, so restarts and expired logins can't park
-// a PR. Any other failure counts toward parking.
+// won't run (reviewer.Blocked: logged out or over the usage limit) says
+// nothing about the PR: it is reverted from the attempt count, so
+// restarts, expired logins and usage limits can't park a PR. Any other
+// failure counts toward parking.
 func settleAttempt(store *state.Store, w reviewWork, runErr error) {
-	if errors.Is(runErr, context.Canceled) || errors.Is(runErr, reviewer.ErrNotLoggedIn) {
+	if errors.Is(runErr, context.Canceled) || reviewer.Blocked(runErr) {
 		if err := store.RevertAttempt(w.repo.Name, w.pr.Number, w.pr.HeadOID); err != nil {
 			slog.Error("failed to revert interrupted attempt", "repo", w.repo.Name, "pr", w.pr.Number, "error", err)
 		}

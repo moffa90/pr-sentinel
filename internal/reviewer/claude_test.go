@@ -41,6 +41,10 @@ func TestMain(m *testing.M) {
 		// credentials: the reason is on stdout, stderr is empty.
 		fmt.Println(loggedOutEnvelope)
 		os.Exit(1)
+	case "spent-limit":
+		// A 429 partway through a run that already spent tokens.
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"You've hit your 5-hour limit · resets 2:30pm","total_cost_usd":0.42,"modelUsage":{"claude-opus-5-5":{}}}`)
+		os.Exit(1)
 	case "crash":
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}`)
 		os.Exit(1)
@@ -590,5 +594,52 @@ func TestIsAuthMessage(t *testing.T) {
 		if got := IsAuthMessage(tt.msg); got != tt.want {
 			t.Errorf("IsAuthMessage(%q) = %v, want %v", tt.msg, got, tt.want)
 		}
+	}
+}
+
+func TestIsUsageLimitMessage(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"You've hit your 5-hour limit · resets 2:30pm (America/New_York)":     true,
+		`API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}`: false,
+		"Claude AI usage limit reached|1764612000":                            true,
+		"Context limit reached · /compact or /clear to continue":              false,
+		"Prompt is too long":                false,
+		"Not logged in · Please run /login": false,
+		"failed review: the limit of 3 retries was used up in a test, not the API": false,
+	} {
+		if got := IsUsageLimitMessage(msg); got != want {
+			t.Errorf("IsUsageLimitMessage(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
+func TestCliErrorWrapsUsageLimit(t *testing.T) {
+	err := cliError("exit status 1: You've hit your 5-hour limit", "You've hit your 5-hour limit · resets 2:30pm", "", false)
+	if !errors.Is(err, ErrUsageLimit) || !Blocked(err) || errors.Is(err, ErrNotLoggedIn) {
+		t.Errorf("err = %v, want ErrUsageLimit only", err)
+	}
+	if Blocked(errors.New("review timed out")) {
+		t.Error("a timeout is not a refusal")
+	}
+}
+
+// A run that spent money is a real attempt even if its message reads like a
+// refusal: it must stay in the budget and count toward parking.
+func TestCliErrorSpentRunIsNotARefusal(t *testing.T) {
+	for _, msg := range []string{"You've hit your 5-hour limit · resets 2:30pm", "Not logged in · Please run /login"} {
+		if err := cliError("exit status 1: "+msg, msg, "", true); Blocked(err) {
+			t.Errorf("%q with spend: err = %v, want a plain failure", msg, err)
+		}
+	}
+}
+
+func TestRunReview_SpentFailureKeepsCost(t *testing.T) {
+	useFakeClaude(t, "spent-limit")
+	rr := RunReview(context.Background(), t.TempDir(), "p", "", "", 30*time.Second)
+	if rr.Error == nil || Blocked(rr.Error) {
+		t.Fatalf("error = %v, want a plain failure", rr.Error)
+	}
+	if rr.CostUSD != 0.42 || len(rr.Models) != 1 {
+		t.Errorf("cost=%v models=%v, want the envelope's spend", rr.CostUSD, rr.Models)
 	}
 }
