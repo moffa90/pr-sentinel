@@ -638,6 +638,89 @@ func (s *Store) RevertAttempt(repo string, prNumber int64, headOID string) error
 	return err
 }
 
+// DayStats is one UTC day of stored reviews.
+type DayStats struct {
+	Date           string // YYYY-MM-DD, UTC
+	Approved       int
+	Commented      int
+	ChangesRequest int
+	Other          int // reviews without a structured verdict
+	CostUSD        float64
+}
+
+// Total is the number of reviews that day.
+func (d DayStats) Total() int { return d.Approved + d.Commented + d.ChangesRequest + d.Other }
+
+// DailyReviewStats returns per-day review counts by verdict and cost for the
+// UTC days from since (inclusive), oldest first. Days without reviews are
+// omitted. The verdict is read from review_output, the structured review JSON.
+func (s *Store) DailyReviewStats(since time.Time) ([]DayStats, error) {
+	rows, err := s.db.Query(
+		`SELECT substr(reviewed_at, 1, 10) AS day,
+		        SUM(CASE WHEN v = 'approve' THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN v = 'comment' THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN v = 'request-changes' THEN 1 ELSE 0 END),
+		        SUM(CASE WHEN v IS NULL OR v NOT IN ('approve', 'comment', 'request-changes') THEN 1 ELSE 0 END),
+		        COALESCE(SUM(cost_usd), 0)
+		 FROM (SELECT reviewed_at, cost_usd,
+		              CASE WHEN json_valid(review_output) THEN json_extract(review_output, '$.verdict') END AS v
+		       FROM reviewed_prs WHERE reviewed_at >= ?)
+		 GROUP BY day ORDER BY day`,
+		since.UTC().Format("2006-01-02")+"T00:00:00Z",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DayStats
+	for rows.Next() {
+		var d DayStats
+		if err := rows.Scan(&d.Date, &d.Approved, &d.Commented, &d.ChangesRequest, &d.Other, &d.CostUSD); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// RepoReviewCounts returns the number of stored reviews per repo since t.
+func (s *Store) RepoReviewCounts(since time.Time) (map[string]int, error) {
+	rows, err := s.db.Query(
+		`SELECT repo, COUNT(*) FROM reviewed_prs WHERE reviewed_at >= ? GROUP BY repo`,
+		since.UTC().Format(time.RFC3339),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var repo string
+		var n int
+		if err := rows.Scan(&repo, &n); err != nil {
+			return nil, err
+		}
+		out[repo] = n
+	}
+	return out, rows.Err()
+}
+
+// ClearAttempt forgets the failed runs at (repo, pr, head), so the daemon
+// tries that head again on its next cycle. A succeeded record is kept (the
+// review was posted; clearing it would pay for the same head twice). It
+// reports whether a record was removed.
+func (s *Store) ClearAttempt(repo string, prNumber int64, headOID string) (bool, error) {
+	res, err := s.db.Exec(
+		`DELETE FROM review_attempts WHERE repo = ? AND pr_number = ? AND head_oid = ? AND succeeded = 0`,
+		repo, prNumber, headOID,
+	)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // AttemptRecord is an Attempt together with the head it belongs to.
 type AttemptRecord struct {
 	Repo     string

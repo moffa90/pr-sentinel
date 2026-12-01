@@ -58,6 +58,21 @@ type PollResult struct {
 // Activity receives what the daemon is doing, for the live status page.
 var Activity = activity.New(activity.DefaultMaxEvents)
 
+// pollNow carries requests for an immediate poll cycle (from the status
+// page). It holds one request: asking again while one is pending is a no-op.
+var pollNow = make(chan struct{}, 1)
+
+// RequestPoll asks the running daemon for a poll cycle now, even outside the
+// schedule window. It returns false when a request is already pending.
+func RequestPoll() bool {
+	select {
+	case pollNow <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 // runReview runs the model for one PR. A variable so tests can stand in for
 // the claude CLI.
 var runReview = reviewer.RunReviewWithModel
@@ -559,9 +574,11 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 	wasOutsideSchedule := false
 	var auth authTracker
 
-	runCycle := func() {
+	// runCycle runs one poll cycle; force skips the schedule guard (a cycle
+	// someone asked for explicitly).
+	runCycle := func(force bool) {
 		// Schedule guard: skip cycle if outside configured window
-		if !cfg.Schedule.IsEmpty() {
+		if !force && !cfg.Schedule.IsEmpty() {
 			now := time.Now()
 			if !cfg.Schedule.IsActive(now) {
 				next := cfg.Schedule.NextWindowOpen(now)
@@ -628,7 +645,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 	Activity.Add(activity.LevelInfo, "", 0, "daemon started")
 
 	// Run immediately on start.
-	runCycle()
+	runCycle(false)
 
 	ticker := time.NewTicker(cfg.PollInterval)
 	defer ticker.Stop()
@@ -640,7 +657,12 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 			slog.Info("daemon stopping", "reason", ctx.Err())
 			return ctx.Err()
 		case <-ticker.C:
-			runCycle()
+			runCycle(false)
+			Activity.NextPollAt(time.Now().Add(cfg.PollInterval))
+		case <-pollNow:
+			slog.Info("poll requested from the status page")
+			runCycle(true)
+			ticker.Reset(cfg.PollInterval)
 			Activity.NextPollAt(time.Now().Add(cfg.PollInterval))
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -83,7 +84,7 @@ func TestStatusPage_ShowsDataAndEscapesIt(t *testing.T) {
 		"Claude CLI is not logged in",
 		"https://github.com/o/r/pull/7",
 		"o/r#8", "parked", "abcdef1", "claude exited with error: boom",
-		"approved", "$1.50", "1 <span class=\"muted\">/ 200",
+		"approved", "1 <span class=\"muted\">/ 200",
 		"&lt;script&gt;",
 		"squash",
 	} {
@@ -253,5 +254,94 @@ func TestNoLiveSectionWithoutTracker(t *testing.T) {
 	src := testSources(t, daemon.HealthStatus{}, nil)
 	if body := get(t, NewHandler(src), "/partial", "localhost").Body.String(); strings.Contains(body, "Live feed") {
 		t.Error("live section shown without an activity tracker")
+	}
+}
+
+func post(t *testing.T, h http.Handler, path string, form url.Values, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.Host = "127.0.0.1:8787"
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+var htmxSameOrigin = map[string]string{"HX-Request": "true", "Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:8787"}
+
+func TestActionPoll(t *testing.T) {
+	src := testSources(t, daemon.HealthStatus{}, nil)
+	src.Activity = activity.New(10)
+	requests := 0
+	src.RequestPoll = func() bool { requests++; return true }
+	h := NewHandler(src)
+
+	if rec := post(t, h, "/actions/poll", nil, htmxSameOrigin); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "poll cycle requested") {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
+	}
+	if requests != 1 {
+		t.Errorf("RequestPoll called %d times, want 1", requests)
+	}
+
+	for name, hdr := range map[string]map[string]string{
+		"no HX-Request":  {"Sec-Fetch-Site": "same-origin"},
+		"cross-site":     {"HX-Request": "true", "Sec-Fetch-Site": "cross-site"},
+		"foreign origin": {"HX-Request": "true", "Origin": "http://evil.example"},
+	} {
+		if rec := post(t, h, "/actions/poll", nil, hdr); rec.Code != http.StatusForbidden {
+			t.Errorf("%s: status = %d, want 403", name, rec.Code)
+		}
+	}
+	if requests != 1 {
+		t.Errorf("refused requests still triggered a poll (%d calls)", requests)
+	}
+
+	src.RequestPoll = nil
+	if rec := post(t, NewHandler(src), "/actions/poll", nil, htmxSameOrigin); rec.Code != http.StatusConflict {
+		t.Errorf("without a daemon: status = %d, want 409", rec.Code)
+	}
+}
+
+func TestActionRetryClearsParkedAttempt(t *testing.T) {
+	src := testSources(t, daemon.HealthStatus{}, nil)
+	h := NewHandler(src)
+	for i := 0; i < daemon.MaxAttemptsPerHead; i++ {
+		if err := src.Store.BeginAttempt("o/r", 9, "abc"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := src.Store.FinishAttempt("o/r", 9, "abc", false, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	if body := get(t, h, "/partial", "127.0.0.1").Body.String(); !strings.Contains(body, "Unpark") {
+		t.Fatal("parked PR has no Unpark button")
+	}
+
+	form := url.Values{"repo": {"o/r"}, "pr": {"9"}, "head": {"abc"}}
+	if rec := post(t, h, "/actions/retry", form, map[string]string{"Sec-Fetch-Site": "same-origin"}); rec.Code != http.StatusForbidden {
+		t.Errorf("without HX-Request: status = %d, want 403", rec.Code)
+	}
+	rec := post(t, h, "/actions/retry", form, htmxSameOrigin)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
+	}
+	if _, found, _ := src.Store.GetAttempt("o/r", 9, "abc"); found {
+		t.Error("attempt record still present after unpark")
+	}
+	if strings.Contains(rec.Body.String(), "Unpark") {
+		t.Error("the refreshed content still lists the PR")
+	}
+
+	for _, bad := range []url.Values{
+		{"repo": {"other/repo"}, "pr": {"9"}, "head": {"abc"}},
+		{"repo": {"o/r"}, "pr": {"x"}, "head": {"abc"}},
+		{"repo": {"o/r"}, "pr": {"9"}},
+	} {
+		if rec := post(t, h, "/actions/retry", bad, htmxSameOrigin); rec.Code != http.StatusBadRequest {
+			t.Errorf("%v: status = %d, want 400", bad, rec.Code)
+		}
 	}
 }

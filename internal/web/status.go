@@ -6,6 +6,7 @@ package web
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -31,7 +32,10 @@ type Sources struct {
 	// Activity is the daemon's in-memory activity; nil when the page runs
 	// outside the daemon process, which hides the live section.
 	Activity *activity.Tracker
-	Now      func() time.Time // defaults to time.Now
+	// RequestPoll asks the daemon for a poll cycle now; nil hides the
+	// "Poll now" button (the page isn't running inside the daemon).
+	RequestPoll func() bool
+	Now         func() time.Time // defaults to time.Now
 }
 
 // Status is everything the page shows; /api/status returns it as JSON.
@@ -46,6 +50,12 @@ type Status struct {
 	Attention   []AttentionItem   `json:"attention"`
 	Reviews     []ReviewItem      `json:"reviews"`
 	Repos       []RepoItem        `json:"repos"`
+	CanPoll     bool              `json:"-"`
+	// ReviewTimeoutSeconds lets the page show how far a running review is
+	// toward its timeout.
+	ReviewTimeoutSeconds int `json:"review_timeout_seconds"`
+	// History covers the last chartDays UTC days.
+	History History `json:"history"`
 	// Problems lists parts of the page that couldn't be loaded; the rest of
 	// the page is still shown.
 	Problems []string `json:"problems,omitempty"`
@@ -134,6 +144,28 @@ type RepoItem struct {
 	Mode      string `json:"mode"`
 	AutoMerge string `json:"auto_merge"`
 	Issues    string `json:"issues"`
+	Reviews   int    `json:"reviews"` // stored reviews in the History window
+	BarPct    int    `json:"-"`       // Reviews relative to the busiest repo
+}
+
+// History is the recent-days summary and its charts.
+type History struct {
+	Days        int              `json:"days"`
+	Reviews     int              `json:"reviews"`
+	Approved    int              `json:"approved"`
+	ChangesReq  int              `json:"changes_requested"`
+	CostUSD     float64          `json:"cost_usd"`
+	PerDay      []state.DayStats `json:"per_day"` // newest first
+	ReviewChart Chart            `json:"-"`
+	SpendChart  Chart            `json:"-"`
+}
+
+// ApprovalPct is the share of reviews in the window that approved.
+func (h History) ApprovalPct() int {
+	if h.Reviews == 0 {
+		return 0
+	}
+	return int(math.Round(float64(h.Approved) * 100 / float64(h.Reviews)))
 }
 
 // Collect builds the status from its sources. A source that fails is noted
@@ -144,7 +176,32 @@ func Collect(src Sources) Status {
 		now = src.Now()
 	}
 	cfg := src.Config()
-	st := Status{GeneratedAt: now, HasLive: src.Activity != nil, Live: src.Activity.Snapshot()}
+	st := Status{
+		GeneratedAt:          now,
+		HasLive:              src.Activity != nil,
+		CanPoll:              src.RequestPoll != nil,
+		Live:                 src.Activity.Snapshot(),
+		ReviewTimeoutSeconds: int(cfg.ReviewTimeout.Seconds()),
+		History:              History{Days: chartDays},
+	}
+	windowStart := now.UTC().AddDate(0, 0, -(chartDays - 1))
+	windowStart = time.Date(windowStart.Year(), windowStart.Month(), windowStart.Day(), 0, 0, 0, 0, time.UTC)
+	if stats, err := src.Store.DailyReviewStats(windowStart); err != nil {
+		st.Problems = append(st.Problems, fmt.Sprintf("review history unavailable: %v", err))
+	} else {
+		h := &st.History
+		h.ReviewChart, h.SpendChart, h.PerDay = buildCharts(stats, now)
+		for _, d := range h.PerDay {
+			h.Reviews += d.Total()
+			h.Approved += d.Approved
+			h.ChangesReq += d.ChangesRequest
+			h.CostUSD += d.CostUSD
+		}
+	}
+	repoCounts, err := src.Store.RepoReviewCounts(windowStart)
+	if err != nil {
+		st.Problems = append(st.Problems, fmt.Sprintf("per-repo counts unavailable: %v", err))
+	}
 
 	if h, err := src.Health(); err != nil {
 		st.Problems = append(st.Problems, fmt.Sprintf("daemon health unavailable: %v", err))
@@ -246,7 +303,17 @@ func Collect(src Sources) Status {
 			}
 			item.Issues = sev + "+"
 		}
+		item.Reviews = repoCounts[r.Name]
 		st.Repos = append(st.Repos, item)
+	}
+	maxRepo := 0
+	for _, r := range st.Repos {
+		maxRepo = max(maxRepo, r.Reviews)
+	}
+	for i := range st.Repos {
+		if maxRepo > 0 {
+			st.Repos[i].BarPct = st.Repos[i].Reviews * 100 / maxRepo
+		}
 	}
 
 	return st

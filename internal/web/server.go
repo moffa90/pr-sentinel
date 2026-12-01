@@ -11,17 +11,19 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/moffa90/pr-sentinel/internal/activity"
+	"github.com/moffa90/pr-sentinel/internal/config"
 )
 
 //go:embed templates/status.html
 var templateFS embed.FS
 
-//go:embed static/live.js
-var liveJS []byte
+//go:embed static/*.js
+var staticFS embed.FS
 
 // refreshSeconds is how often the page reloads itself when JavaScript is
 // off; with it, static/live.js refreshes the content every few seconds.
@@ -36,6 +38,8 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 	"hms":     func(t time.Time) string { return t.Local().Format("15:04:05") },
 	"rfc":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"prurl":   prURL,
+	"add":     func(a, b float64) float64 { return a + b },
+	"sub":     func(a, b float64) float64 { return a - b },
 	"first": func(n int, events []activity.Event) []activity.Event {
 		if len(events) > n {
 			return events[:n]
@@ -69,9 +73,43 @@ func NewHandler(src Sources) http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", render("status.html"))
 	mux.HandleFunc("GET /partial", render("content"))
-	mux.HandleFunc("GET /static/live.js", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		_, _ = w.Write(liveJS)
+	mux.Handle("GET /static/", http.FileServerFS(staticFS))
+
+	// Actions answer with the refreshed content, which htmx morphs in.
+	mux.HandleFunc("POST /actions/poll", func(w http.ResponseWriter, r *http.Request) {
+		if !allowAction(w, r) {
+			return
+		}
+		if src.RequestPoll == nil {
+			http.Error(w, "polling is only available inside the daemon", http.StatusConflict)
+			return
+		}
+		if src.RequestPoll() {
+			src.Activity.Add(activity.LevelInfo, "", 0, "poll cycle requested from the dashboard")
+		}
+		render("content")(w, r)
+	})
+	mux.HandleFunc("POST /actions/retry", func(w http.ResponseWriter, r *http.Request) {
+		if !allowAction(w, r) {
+			return
+		}
+		repo, head := r.PostFormValue("repo"), r.PostFormValue("head")
+		pr, err := strconv.ParseInt(r.PostFormValue("pr"), 10, 64)
+		if err != nil || pr <= 0 || head == "" || !configuredRepo(src.Config(), repo) {
+			http.Error(w, "unknown PR", http.StatusBadRequest)
+			return
+		}
+		cleared, err := src.Store.ClearAttempt(repo, pr, head)
+		if err != nil {
+			slog.Error("status page: clearing attempts failed", "repo", repo, "pr", pr, "error", err)
+			http.Error(w, "clearing failed", http.StatusInternalServerError)
+			return
+		}
+		if cleared {
+			slog.Info("failed review attempts cleared from the dashboard", "repo", repo, "pr", pr, "head", head)
+			src.Activity.Add(activity.LevelInfo, repo, pr, "unparked from the dashboard; retried on the next cycle")
+		}
+		render("content")(w, r)
 	})
 	mux.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -82,6 +120,33 @@ func NewHandler(src Sources) http.Handler {
 		}
 	})
 	return secure(mux)
+}
+
+// allowAction guards state-changing requests against other websites: the
+// browser must say the request is same-origin, and it must carry htmx's
+// HX-Request header, which a cross-site form can't set (no CORS is allowed).
+func allowAction(w http.ResponseWriter, r *http.Request) bool {
+	ok := r.Header.Get("HX-Request") == "true"
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+		ok = false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
+		ok = false
+	}
+	if !ok {
+		http.Error(w, "cross-site request refused", http.StatusForbidden)
+	}
+	return ok
+}
+
+// configuredRepo reports whether repo is one of the configured repos.
+func configuredRepo(cfg config.Config, repo string) bool {
+	for _, r := range cfg.Repos {
+		if r.Name == repo {
+			return true
+		}
+	}
+	return false
 }
 
 // secure refuses non-loopback Host headers and sets headers that keep the

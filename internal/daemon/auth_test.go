@@ -131,3 +131,16 @@ func TestDescribeAttempt(t *testing.T) {
 func attemptAt(n int, at time.Time) state.Attempt {
 	return state.Attempt{Attempts: n, LastAttemptAt: at}
 }
+
+func TestRequestPollHoldsOneRequest(t *testing.T) {
+	for len(pollNow) > 0 {
+		<-pollNow
+	}
+	if !RequestPoll() {
+		t.Fatal("first request should be queued")
+	}
+	if RequestPoll() {
+		t.Error("a second request while one is pending should report false")
+	}
+	<-pollNow
+}

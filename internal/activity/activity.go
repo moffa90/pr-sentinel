@@ -32,6 +32,7 @@ type Run struct {
 
 // Event is one line of the live feed.
 type Event struct {
+	Seq      uint64    `json:"seq"` // increasing; a stable identity for the page
 	At       time.Time `json:"at"`
 	Level    string    `json:"level"`
 	Repo     string    `json:"repo,omitempty"`
@@ -70,6 +71,7 @@ type Tracker struct {
 	cycle     Cycle
 	running   map[runKey]Run
 	events    []Event // oldest first; trimmed to maxEvents
+	seq       uint64
 	now       func() time.Time
 }
 
@@ -177,6 +179,8 @@ func (t *Tracker) Add(level, repo string, pr int64, message string) {
 }
 
 func (t *Tracker) addLocked(e Event) {
+	t.seq++
+	e.Seq = t.seq
 	e.At = t.now()
 	t.events = append(t.events, e)
 	if over := len(t.events) - t.maxEvents; over > 0 {
