@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -47,11 +48,21 @@ func hashBytes(b []byte) string {
 //     re-encoded with 4-space indentation (what Save writes), so a hand-written
 //     file indented differently is re-indented, and an edited repo is written
 //     out with all its fields.
-//   - It keeps the previous file as config.yaml.bak-web and replaces the
-//     file atomically (temp file + rename), with mode 0600.
+//   - It keeps the previous file as config.yaml.bak-web (see UpdateReposAs)
+//     and replaces the file atomically (temp file + rename), with mode 0600.
 //
 // It returns the new file's hash.
 func UpdateRepos(path, expectHash string, edit func([]RepoConfig) ([]RepoConfig, error)) (string, error) {
+	return UpdateReposAs(path, expectHash, "web", edit)
+}
+
+// UpdateReposAs is UpdateRepos for a named caller: the previous file is kept
+// as config.yaml.bak-<who> ("web" for the dashboard, "cli" for promote and
+// demote), so one caller's edit doesn't overwrite the other's backup.
+func UpdateReposAs(path, expectHash, who string, edit func([]RepoConfig) ([]RepoConfig, error)) (string, error) {
+	if who == "" || strings.ContainsAny(who, `/\.`) {
+		return "", fmt.Errorf("invalid backup name %q", who)
+	}
 	editMu.Lock()
 	defer editMu.Unlock()
 
@@ -100,7 +111,7 @@ func UpdateRepos(path, expectHash string, edit func([]RepoConfig) ([]RepoConfig,
 	}
 	out := buf.Bytes()
 
-	if err := writeFileAtomic(path+".bak-web", data); err != nil {
+	if err := writeFileAtomic(path+".bak-"+who, data); err != nil {
 		return "", fmt.Errorf("writing backup: %w", err)
 	}
 	if err := writeFileAtomic(path, out); err != nil {

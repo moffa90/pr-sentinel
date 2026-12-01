@@ -482,7 +482,12 @@ func RunPollCycleWith(ctx context.Context, cfg config.Config, store *state.Store
 					Activity.Add(activity.LevelError, o.work.repo.Name, o.work.pr.Number, "Claude CLI is not logged in; reviews are paused")
 				}
 			default:
-				result.LoggedIn = true // a usage-limit refusal means the login works
+				// The CLI checks the login before the quota, so a quota
+				// refusal proves the login works. ErrUsageLimit is only set
+				// for the specific quota wording on a run that spent nothing
+				// (reviewer.IsUsageLimitMessage, cliError), so a stray
+				// message can't clear a real login outage.
+				result.LoggedIn = true
 				if result.LimitError == nil {
 					result.LimitError = o.result.Error
 					Activity.Add(activity.LevelWarn, o.work.repo.Name, o.work.pr.Number, "Claude usage limit reached; reviews are paused until it resets")

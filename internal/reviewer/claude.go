@@ -254,10 +254,10 @@ func RunReviewWithModel(ctx context.Context, repoPath string, prompt string, glo
 
 		// With --output-format json the CLI reports its own failures (e.g.
 		// "Not logged in · Please run /login") in the envelope on stdout.
-		cliMsg := cliErrorMessage(outStr)
+		env := parseCLIEnvelope(outStr)
 		detail := err.Error()
-		if cliMsg != "" {
-			detail = fmt.Sprintf("%s: %s", detail, truncate(cliMsg, 200))
+		if env.Message != "" {
+			detail = fmt.Sprintf("%s: %s", detail, truncate(env.Message, 200))
 		}
 		if errStr != "" {
 			detail = fmt.Sprintf("%s: %s", detail, truncate(errStr, 200))
@@ -265,7 +265,9 @@ func RunReviewWithModel(ctx context.Context, repoPath string, prompt string, glo
 		return ReviewResult{
 			Output:   outStr,
 			Duration: duration,
-			Error:    cliError(detail, cliMsg, errStr),
+			CostUSD:  env.CostUSD,
+			Models:   env.Models,
+			Error:    cliError(detail, env.Message, errStr, env.spent()),
 		}
 	}
 
@@ -279,7 +281,7 @@ func RunReviewWithModel(ctx context.Context, repoPath string, prompt string, glo
 			Duration: duration,
 			CostUSD:  parsed.CostUSD,
 			Models:   parsed.Models,
-			Error:    cliError(truncate(parsed.Raw, 200), parsed.Raw, ""),
+			Error:    cliError(truncate(parsed.Raw, 200), parsed.Raw, "", parsed.CostUSD > 0 || len(parsed.Models) > 0),
 		}
 	}
 	if parseErr != nil {
@@ -299,10 +301,14 @@ func RunReviewWithModel(ctx context.Context, repoPath string, prompt string, glo
 	}
 }
 
-// cliError builds the error for a run the claude CLI reported as failed,
-// wrapping ErrNotLoggedIn when the CLI's message (or stderr) says it isn't
-// authenticated.
-func cliError(detail, cliMsg, stderr string) error {
+// cliError builds the error for a run the claude CLI reported as failed. It
+// wraps ErrNotLoggedIn or ErrUsageLimit only for a refusal: the message says
+// so and the run spent nothing. A run that reached a model is a real attempt
+// whatever its message, so it stays in the budget and counts toward parking.
+func cliError(detail, cliMsg, stderr string, spent bool) error {
+	if spent {
+		return fmt.Errorf("claude exited with error: %s", detail)
+	}
 	if IsAuthMessage(cliMsg) || IsAuthMessage(stderr) {
 		return fmt.Errorf("%w (%s): %s", ErrNotLoggedIn, LoginHint, detail)
 	}

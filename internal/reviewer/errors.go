@@ -28,14 +28,15 @@ func Blocked(err error) bool {
 	return errors.Is(err, ErrNotLoggedIn) || errors.Is(err, ErrUsageLimit)
 }
 
-// usageLimitMarkers are lower-case fragments of the CLI's usage-limit
-// refusals. A miss reports the run as a generic failure instead.
+// usageLimitMarkers are lower-case fragments of the CLI's plan-quota
+// refusals only. They are deliberately narrow: a broad "limit reached" would
+// also match "Context limit reached", and an API rate_limit_error can arrive
+// after a run already spent tokens. A miss reports the run as a generic
+// failure, which still counts toward parking.
 var usageLimitMarkers = []string{
 	"you've hit your",
-	"usage limit",
 	"limit · resets",
-	"limit reached",
-	"rate_limit_error",
+	"claude ai usage limit reached",
 }
 
 // IsUsageLimitMessage reports whether msg is one of the claude CLI's
@@ -79,17 +80,28 @@ func IsAuthMessage(msg string) bool {
 	return false
 }
 
-// cliErrorMessage returns the error text the claude CLI reports inside its
-// JSON envelope on stdout (is_error with a result), or "" when stdout isn't
-// such an envelope. With --output-format json the CLI writes failures there,
-// not to stderr, and exits 1.
-func cliErrorMessage(stdout string) string {
+// cliEnvelope is what a failed run's JSON envelope on stdout says. With
+// --output-format json the CLI writes failures there, not to stderr, and
+// exits 1.
+type cliEnvelope struct {
+	Message string   // the error text; "" when stdout isn't an is_error envelope
+	CostUSD float64  // what the run spent
+	Models  []string // models that ran
+}
+
+// spent reports whether the run reached a model. Only a run that didn't can
+// be a refusal (logged out, over the quota); anything that spent money counts
+// as a real attempt.
+func (e cliEnvelope) spent() bool { return e.CostUSD > 0 || len(e.Models) > 0 }
+
+func parseCLIEnvelope(stdout string) cliEnvelope {
 	var env claudeEnvelope
 	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &env); err != nil {
-		return ""
+		return cliEnvelope{}
 	}
-	if !env.IsError {
-		return ""
+	out := cliEnvelope{CostUSD: env.CostUSD, Models: env.models()}
+	if env.IsError {
+		out.Message = strings.TrimSpace(env.Result)
 	}
-	return strings.TrimSpace(env.Result)
+	return out
 }

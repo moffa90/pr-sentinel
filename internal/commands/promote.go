@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/moffa90/pr-sentinel/internal/config"
@@ -45,13 +46,16 @@ func setMode(repoName, mode string) error {
 
 	// UpdateRepos rather than Save: it keeps the file's comments and the
 	// other repos as they are, and refuses if the file changes underneath.
-	_, err = config.UpdateRepos(cfgPath, hash, func(repos []config.RepoConfig) ([]config.RepoConfig, error) {
+	_, err = config.UpdateReposAs(cfgPath, hash, "cli", func(repos []config.RepoConfig) ([]config.RepoConfig, error) {
 		c := config.Config{Repos: repos}
 		if err := c.SetRepoMode(repoName, mode); err != nil {
 			return nil, err
 		}
 		return c.Repos, nil
 	})
+	if errors.Is(err, config.ErrConfigChanged) {
+		return fmt.Errorf("the config file changed while setting the mode (the dashboard or an editor saved it); run the command again")
+	}
 	if err != nil {
 		return fmt.Errorf("setting mode: %w", err)
 	}
