@@ -224,3 +224,52 @@ func TestAuthTracker_UsageLimitOutage(t *testing.T) {
 		t.Errorf("health = %+v, want the limit cleared after a run", h)
 	}
 }
+
+// A quiet repo may not run a review for hours after the limit resets, so the
+// outage ends at the reset time the refusal named, without waiting for a run.
+func TestAuthTracker_UsageLimitEndsAtItsResetTime(t *testing.T) {
+	var a authTracker
+	t0 := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC) // refusal says 2:30pm
+	a.observe(PollResult{LimitError: errOverLimit, LoggedIn: true}, nil, t0)
+
+	h := a.annotate(HealthStatus{})
+	want := time.Date(2026, 12, 1, 14, 30, 0, 0, time.UTC)
+	if h.ClaudeLimitResetsAt == nil || !h.ClaudeLimitResetsAt.Equal(want) {
+		t.Fatalf("resets at %v, want %v", h.ClaudeLimitResetsAt, want)
+	}
+	if !h.UsageLimited(t0.Add(29*time.Minute)) || h.UsageLimited(want) {
+		t.Error("UsageLimited should hold until the reset time and end at it")
+	}
+
+	a.observe(PollResult{}, nil, t0.Add(20*time.Minute)) // nothing ran, before the reset
+	if a.annotate(HealthStatus{}).ClaudeLimitError == "" {
+		t.Fatal("outage ended before its reset time")
+	}
+	a.observe(PollResult{}, nil, want) // nothing ran, reset time reached
+	if h := a.annotate(HealthStatus{}); h.ClaudeLimitError != "" || h.ClaudeLimitResetsAt != nil {
+		t.Errorf("health = %+v, want the limit cleared at its reset time", h)
+	}
+
+	// Without a readable reset time it waits for a run, as before.
+	a.observe(PollResult{LimitError: fmt.Errorf("%w: Claude AI usage limit reached", reviewer.ErrUsageLimit)}, nil, t0)
+	a.observe(PollResult{}, nil, t0.Add(48*time.Hour))
+	if a.annotate(HealthStatus{}).ClaudeLimitError == "" {
+		t.Error("an outage without a reset time ended without a run")
+	}
+}
+
+// A refusal just after the time it names (the CLI rounds it) must not push
+// the reset a day ahead, nor end the outage at once; a run clears it.
+func TestLimitResetAfter(t *testing.T) {
+	at := time.Date(2026, 12, 1, 19, 0, 30, 0, time.UTC)
+	if got := limitResetAfter("resets 7pm (UTC)", at); !got.IsZero() {
+		t.Errorf("got %v, want zero (wait for a run), not tomorrow", got)
+	}
+	want := time.Date(2026, 12, 1, 19, 30, 0, 0, time.UTC)
+	if got := limitResetAfter("resets 7:30pm (UTC)", at); !got.Equal(want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if got := limitResetAfter("resets 9am (UTC)", at); !got.Equal(time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("got %v, want tomorrow 9am", got)
+	}
+}

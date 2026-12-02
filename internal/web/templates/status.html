@@ -13,6 +13,9 @@
   --bg: #f4f5f7; --panel: #ffffff; --panel-2: #f8f9fb; --text: #191c22; --muted: #5f6877; --line: #e5e7eb; --track: #e8eaee;
   --ok: #0f7a2a; --ok-bg: #e4f4e8; --warn: #8a5300; --warn-bg: #fff2d9; --bad: #b42318; --bad-bg: #fdeceb;
   --link: #1d64c9; --busy: #1d64c9;
+  --night: #4a5a8c; --night-bg: #eef1f9; --night-glow: rgba(74, 90, 140, .18);
+  --m-shell: #eef3fd; --m-line: #24418a; --m-visor: #15203a; --m-shine: rgba(255, 255, 255, .9); --m-ground: rgba(16, 24, 40, .12);
+  --m-eye-ok: #22c3ee; --m-eye-warn: #f5b42a; --m-eye-bad: #ff5a52; --m-eye-off: #9aa3b2;
   /* verdicts: validated for colour-vision deficiency and 3:1 contrast in both themes */
   --v-approve: #0aac23; --v-comment: #6a4ce2; --v-changes: #dc3c3d; --v-other: #a3a9b3;
   --v-comment-bg: #efebfd; --v-comment-text: #4b31b8;
@@ -24,6 +27,8 @@
     --bg: #0d0f13; --panel: #161920; --panel-2: #1b1f27; --text: #e8eaef; --muted: #a0a9b8; --line: #272c36; --track: #2a303b;
     --ok: #57c76a; --ok-bg: #13281a; --warn: #f0b44c; --warn-bg: #2c2210; --bad: #f97066; --bad-bg: #2e1615;
     --link: #8ab4ff; --busy: #8ab4ff;
+    --night: #a9b8e8; --night-bg: #161c2d; --night-glow: rgba(169, 184, 232, .14);
+    --m-shell: #2b3654; --m-line: #b3c7f7; --m-visor: #070b14; --m-shine: rgba(255, 255, 255, .18); --m-ground: rgba(0, 0, 0, .45);
     --v-approve: #0aac23; --v-comment: #9887ef; --v-changes: #dc3c3d; --v-other: #5c6472;
     --v-comment-bg: #241f3d; --v-comment-text: #b8acf5;
     --shadow: none;
@@ -75,12 +80,6 @@ body.offline #live-root { opacity: .55; filter: grayscale(.6); transition: opaci
 .hero-text { flex: 1 1 260px; min-width: 0; }
 .hero-title { font-size: clamp(19px, 2.2vw, 24px); font-weight: 650; letter-spacing: -.015em; line-height: 1.2; }
 .hero-sub { color: var(--muted); font-size: 13px; margin-top: 3px; }
-.orb { width: 14px; height: 14px; border-radius: 50%; flex: none; background: var(--muted); position: relative; }
-.orb.busy { background: var(--busy); }
-.orb.busy::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--busy); opacity: 0; animation: ripple 1.6s ease-out infinite; }
-.orb.idle { background: var(--ok); }
-.orb.warn { background: var(--warn); }
-.orb.bad { background: var(--bad); }
 .hero-title.bad { color: var(--bad); } .hero-title.warn { color: var(--warn); }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 20px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .kpi { min-width: 0; }
@@ -161,6 +160,186 @@ td.nowrap { white-space: nowrap; }
 .progress { height: 6px; background: var(--track); border-radius: 3px; overflow: hidden; }
 .progress > span { display: block; height: 100%; width: 0; background: var(--busy); border-radius: 3px; transition: width .9s linear; }
 .progress.late > span { background: var(--warn); }
+
+/* mascot (templates/mascot.html): pose per data-mood, CSS animation only */
+.mascot { width: 68px; height: 68px; flex: none; --m-eye: var(--m-eye-ok); }
+.mascot svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.mascot g, .mascot path, .mascot circle, .mascot rect, .mascot text, .mascot ellipse { transform-box: fill-box; transform-origin: center; }
+.m-shadow { fill: var(--m-ground); }
+.m-bot { transform-origin: 50% 100%; }
+.m-head { transform-origin: 50% 85%; }
+.m-shell { fill: var(--m-shell); stroke: var(--m-line); stroke-width: 2.5; stroke-linejoin: round; }
+.m-shine { fill: none; stroke: var(--m-shine); stroke-width: 3; stroke-linecap: round; }
+.m-visor { fill: var(--m-visor); }
+.m-pupil { fill: var(--m-eye); transition: fill .4s; }
+.m-glint { fill: #fff; opacity: .85; }
+.m-lid { fill: none; stroke: var(--m-eye); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; display: none; }
+.m-ant { transform-origin: 50% 100%; }
+.m-ant-stem { stroke: var(--m-line); stroke-width: 2.5; stroke-linecap: round; }
+.m-ant-ball { fill: var(--m-eye); stroke: var(--m-line); stroke-width: 2; transition: fill .4s; }
+.m-ring { fill: none; stroke: var(--m-eye); stroke-width: 1.5; opacity: 0; }
+.m-emblem { fill: none; stroke: var(--m-line); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: .45; }
+.m-limb { fill: none; stroke: var(--m-line); stroke-width: 4; stroke-linecap: round; }
+.m-hand { fill: var(--m-shell); stroke: var(--m-line); stroke-width: 2.5; }
+.m-foot rect { fill: var(--m-line); }
+.m-arm-l { transform-box: view-box; transform-origin: 31px 62px; }
+.m-arm-r { transform-box: view-box; transform-origin: 89px 62px; }
+.m-foot-r { transform-box: view-box; transform-origin: 64px 103px; }
+.mascot .prop { display: none; }
+.m-cap { fill: var(--night); } .m-cap-band { fill: none; stroke: var(--m-shell); stroke-width: 5; stroke-linecap: round; } .m-pom { fill: var(--m-shell); stroke: var(--night); stroke-width: 2; }
+.p-zzz text { font: 800 12px system-ui, sans-serif; fill: var(--night); opacity: 0; }
+.p-zzz .z2 { font-size: 15px; } .p-zzz .z3 { font-size: 18px; }
+.m-paper { fill: var(--panel); stroke: var(--m-line); stroke-width: 2; } .m-text { stroke: var(--muted); stroke-width: 2.5; stroke-linecap: round; opacity: .6; }
+.m-lens { fill: color-mix(in srgb, var(--m-eye) 22%, transparent); stroke: var(--m-line); stroke-width: 3; } .m-handle { stroke: var(--m-line); stroke-width: 4.5; stroke-linecap: round; }
+.p-count circle { fill: var(--busy); } .p-count text { font: 800 12px system-ui, sans-serif; fill: var(--panel); text-anchor: middle; }
+.p-bubble rect, .p-bubble path { fill: var(--panel); stroke: var(--m-line); stroke-width: 2; stroke-linejoin: round; }
+.p-bubble text { font: 900 17px system-ui, sans-serif; text-anchor: middle; fill: var(--warn); }
+.p-q text { fill: var(--bad); }
+.m-key { fill: none; stroke: var(--warn); stroke-width: 3; stroke-linecap: round; }
+.m-batt { fill: var(--panel); stroke: var(--m-line); stroke-width: 2; } .m-batt-nub { fill: var(--m-line); } .m-batt-bar { fill: var(--bad); }
+.m-cable { fill: none; stroke: var(--m-line); stroke-width: 3; stroke-linecap: round; } .m-plug { fill: var(--m-line); } .m-prong { stroke: var(--m-line); stroke-width: 2; }
+.p-approve circle { fill: var(--v-approve); } .p-approve path { fill: none; stroke: #fff; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
+.p-comment rect, .p-comment path { fill: var(--v-comment); } .p-comment .dot { fill: #fff; }
+.m-pole { stroke: var(--m-line); stroke-width: 3; stroke-linecap: round; } .m-flag { fill: var(--v-changes); transform-origin: 0% 50%; }
+
+/* idle: breathes, blinks, looks around */
+.mascot .m-bot { animation: m-breathe 3.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+.mascot .m-shadow { animation: m-shadow 3.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+.mascot .m-eye { animation: m-blink 5s infinite; }
+.mascot .m-eyes { animation: m-glance 8s cubic-bezier(.65, 0, .35, 1) infinite; }
+.mascot .m-ant { animation: m-sway 3.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+
+/* starting: the visor boots up */
+.mascot[data-mood="starting"] .m-eyes, .mascot[data-mood="starting"] .m-ant-ball { animation: m-boot 2.4s steps(1) infinite; }
+
+/* polling: radar pings, eye sweeps */
+.mascot[data-mood="polling"] .m-ring { animation: m-ping 1.6s cubic-bezier(.2, .6, .4, 1) infinite; }
+.mascot[data-mood="polling"] .m-ring-2 { animation-delay: .8s; }
+.mascot[data-mood="polling"] .m-eyes { animation: m-scan .9s cubic-bezier(.45, 0, .55, 1) infinite alternate; }
+.mascot[data-mood="polling"] .m-ant { animation: none; }
+
+/* reviewing: reads down a page through a magnifier */
+.mascot[data-mood="reviewing"] .p-page, .mascot[data-mood="reviewing"] .p-glass, .mascot[data-mood="reviewing"] .p-count { display: inline; }
+.mascot[data-mood="reviewing"] .m-head { transform: rotate(5deg); }
+.mascot[data-mood="reviewing"] .m-eyes { transform: translate(6px, 4px); animation: m-read 2.8s cubic-bezier(.65, 0, .35, 1) infinite; }
+.mascot[data-mood="reviewing"] .p-glass { animation: m-inspect 2.8s cubic-bezier(.65, 0, .35, 1) infinite; }
+.mascot[data-mood="reviewing"] .m-arm-r { transform: rotate(-20deg); }
+
+/* needs attention: waves with a "!" */
+.mascot[data-mood="attention"] .p-bang { display: inline; animation: m-float 1.8s cubic-bezier(.45, 0, .55, 1) infinite; }
+.mascot[data-mood="attention"] .m-arm-r { animation: m-wave .42s cubic-bezier(.45, 0, .55, 1) infinite alternate; }
+.mascot[data-mood="attention"], .mascot[data-mood="limit"] { --m-eye: var(--m-eye-warn); }
+
+/* usage limit: slumps, taps a foot, battery blinks */
+.mascot[data-mood="limit"] .p-battery { display: inline; }
+.mascot[data-mood="limit"] .m-batt-bar { animation: m-flash 1.2s steps(2, jump-none) infinite; }
+.mascot[data-mood="limit"] .m-bot { animation: none; transform: translateY(4px) scale(1.03, .95); }
+.mascot[data-mood="limit"] .m-head { transform: rotate(-4deg); }
+.mascot[data-mood="limit"] .m-eye { animation: none; transform: scaleY(.45); }
+.mascot[data-mood="limit"] .m-foot-r { animation: m-tap .38s cubic-bezier(.45, 0, .55, 1) infinite alternate; }
+.mascot[data-mood="limit"] .m-ant { animation: none; transform: rotate(-14deg); }
+
+/* login needed: puzzled, holds out a key */
+.mascot[data-mood="login"] { --m-eye: var(--m-eye-bad); }
+.mascot[data-mood="login"] .p-q, .mascot[data-mood="login"] .p-key { display: inline; }
+.mascot[data-mood="login"] .p-q { animation: m-wobble 1.6s cubic-bezier(.45, 0, .55, 1) infinite; }
+.mascot[data-mood="login"] .p-key { animation: m-jiggle .9s cubic-bezier(.45, 0, .55, 1) infinite alternate; }
+.mascot[data-mood="login"] .m-head { animation: m-ponder 3s cubic-bezier(.45, 0, .55, 1) infinite alternate; }
+.mascot[data-mood="login"] .m-arm-l { transform: rotate(38deg); }
+
+/* stalled: frozen, greyed, glitching */
+.mascot[data-mood="stalled"] svg { filter: grayscale(1); opacity: .85; }
+.mascot[data-mood="stalled"] { --m-eye: var(--m-eye-off); }
+.mascot[data-mood="stalled"] .m-eye { display: none; }
+.mascot[data-mood="stalled"] .m-lid-x { display: inline; }
+.mascot[data-mood="stalled"] .m-bot { animation: m-glitch 3.2s steps(1) infinite; }
+.mascot[data-mood="stalled"] .m-shadow, .mascot[data-mood="stalled"] .m-eyes { animation: none; }
+.mascot[data-mood="stalled"] .m-ant { animation: none; transform: rotate(28deg); }
+
+/* off hours: asleep in a nightcap */
+.mascot[data-mood="off"] { --m-eye: var(--night); }
+.mascot[data-mood="off"] .p-cap, .mascot[data-mood="off"] .p-zzz { display: inline; }
+.mascot[data-mood="off"] .m-eye { display: none; }
+.mascot[data-mood="off"] .m-lid-closed { display: inline; }
+.mascot[data-mood="off"] .m-eyes { animation: none; }
+.mascot[data-mood="off"] .m-bot { animation: m-sleep 4.6s cubic-bezier(.45, 0, .55, 1) infinite; }
+.mascot[data-mood="off"] .m-shadow { animation-duration: 4.6s; }
+.mascot[data-mood="off"] .m-head { transform: rotate(-7deg); }
+.mascot[data-mood="off"] .m-ant { display: none; }
+.mascot[data-mood="off"] .m-ant-ball { fill: var(--m-shell); }
+.mascot[data-mood="off"] .z { animation: m-z 3.6s cubic-bezier(.2, .6, .4, 1) infinite; }
+.mascot[data-mood="off"] .z2 { animation-delay: 1.2s; } .mascot[data-mood="off"] .z3 { animation-delay: 2.4s; }
+
+/* a review was just posted: hops, with the verdict */
+.mascot[data-mood="approved"] .m-bot, .mascot[data-mood="commented"] .m-bot { animation: m-jump 1.1s cubic-bezier(.45, 0, .55, 1) infinite; }
+.mascot[data-mood="approved"] .m-shadow, .mascot[data-mood="commented"] .m-shadow { animation: m-jump-shadow 1.1s cubic-bezier(.45, 0, .55, 1) infinite; }
+.mascot[data-mood="approved"] .m-eye, .mascot[data-mood="commented"] .m-eye { display: none; }
+.mascot[data-mood="approved"] .m-lid-happy, .mascot[data-mood="commented"] .m-lid-happy { display: inline; }
+.mascot[data-mood="approved"] .m-eyes, .mascot[data-mood="commented"] .m-eyes { animation: none; }
+.mascot[data-mood="approved"] .p-approve { display: inline; animation: m-pop .5s cubic-bezier(.3, 1.7, .5, 1) both; }
+.mascot[data-mood="approved"] .m-arm-l { transform: rotate(150deg); }
+.mascot[data-mood="approved"] .m-arm-r { transform: rotate(-150deg); }
+.mascot[data-mood="commented"] .p-comment { display: inline; animation: m-pop .5s cubic-bezier(.3, 1.7, .5, 1) both; }
+.mascot[data-mood="commented"] .dot { animation: m-dots 1.2s cubic-bezier(.45, 0, .55, 1) infinite; }
+.mascot[data-mood="commented"] .d2 { animation-delay: .15s; } .mascot[data-mood="commented"] .d3 { animation-delay: .3s; }
+.mascot[data-mood="commented"] .m-arm-r { transform: rotate(-100deg); }
+.mascot[data-mood="changes"] .p-flag { display: inline; animation: m-pop .5s cubic-bezier(.3, 1.7, .5, 1) both; }
+.mascot[data-mood="changes"] .m-flag { animation: m-flutter .5s cubic-bezier(.45, 0, .55, 1) infinite alternate; }
+.mascot[data-mood="changes"] .m-head { animation: m-nod 1.4s cubic-bezier(.45, 0, .55, 1) infinite; }
+.mascot[data-mood="changes"] .m-arm-r { transform: rotate(-12deg); }
+
+/* disconnected (set by live.js): unplugged and fading */
+body.offline .mascot svg { filter: grayscale(.8); opacity: .6; }
+body.offline .mascot .prop { display: none; }
+body.offline .mascot .p-plug { display: inline; }
+body.offline .mascot .m-eye { display: none; }
+body.offline .mascot .m-lid-x { display: inline; }
+body.offline .mascot .m-bot, body.offline .mascot .m-eyes, body.offline .mascot .m-ant, body.offline .mascot .m-head { animation: none; }
+
+@keyframes m-breathe { 0%, 100% { transform: translateY(0) scale(1, 1); } 50% { transform: translateY(-2px) scale(.985, 1.015); } }
+@keyframes m-shadow { 0%, 100% { transform: scale(1); } 50% { transform: scale(.93); } }
+@keyframes m-blink { 0%, 91%, 97%, 100% { transform: scaleY(1); } 94% { transform: scaleY(.1); } }
+@keyframes m-glance { 0%, 22% { transform: translate(0, 0); } 30%, 46% { transform: translate(-6px, 0); } 54%, 70% { transform: translate(6px, -1px); } 78%, 100% { transform: translate(0, 0); } }
+@keyframes m-sway { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+@keyframes m-boot { 0% { opacity: .15; } 8% { opacity: 1; } 12% { opacity: .2; } 18% { opacity: 1; } 60% { opacity: 1; } 64% { opacity: .3; } 67% { opacity: 1; } }
+@keyframes m-ping { 0% { transform: scale(.5); opacity: .9; } 100% { transform: scale(3.2); opacity: 0; } }
+@keyframes m-scan { 0% { transform: translateX(-8px); } 100% { transform: translateX(8px); } }
+@keyframes m-read { 0%, 100% { transform: translate(3px, 3px); } 15% { transform: translate(6px, 3px); } 30% { transform: translate(9px, 3px); } 40% { transform: translate(3px, 6px); } 55% { transform: translate(6px, 6px); } 70% { transform: translate(9px, 6px); } 85% { transform: translate(5px, 4px); } }
+@keyframes m-inspect { 0%, 100% { transform: translate(-6px, -6px); } 15% { transform: translate(0, -6px); } 30% { transform: translate(6px, -6px); } 40% { transform: translate(-6px, 4px); } 55% { transform: translate(0, 4px); } 70% { transform: translate(6px, 4px); } 85% { transform: translate(0, -2px); } }
+@keyframes m-wave { 0% { transform: rotate(-150deg); } 100% { transform: rotate(-110deg); } }
+@keyframes m-float { 0%, 100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-3px) rotate(3deg); } }
+@keyframes m-flash { 0% { opacity: 1; } 100% { opacity: .15; } }
+@keyframes m-tap { 0% { transform: rotate(0); } 100% { transform: rotate(-16deg); } }
+@keyframes m-wobble { 0%, 100% { transform: rotate(-8deg) scale(1); } 50% { transform: rotate(8deg) scale(1.06); } }
+@keyframes m-jiggle { 0% { transform: rotate(-12deg); } 100% { transform: rotate(10deg); } }
+@keyframes m-ponder { 0% { transform: rotate(-10deg); } 100% { transform: rotate(-3deg); } }
+@keyframes m-glitch { 0%, 86% { transform: translate(0, 0) skewX(0); } 88% { transform: translate(-2px, 0) skewX(6deg); } 90% { transform: translate(2px, 1px) skewX(-4deg); } 92% { transform: translate(-1px, 0); } 94% { transform: translate(0, 0) skewX(0); } }
+@keyframes m-sleep { 0%, 100% { transform: translateY(1px) scale(1.02, .97); } 50% { transform: translateY(0) scale(.98, 1.02); } }
+@keyframes m-z { 0% { transform: translate(-6px, 8px) scale(.5); opacity: 0; } 25% { opacity: 1; } 100% { transform: translate(6px, -10px) scale(1.1); opacity: 0; } }
+@keyframes m-jump { 0%, 100% { transform: translateY(0) scale(1, 1); } 14% { transform: translateY(2px) scale(1.09, .88); } 34% { transform: translateY(-14px) scale(.93, 1.08); } 50% { transform: translateY(-16px) scale(1, 1); } 66% { transform: translateY(0) scale(1.07, .92); } 78% { transform: translateY(0) scale(.98, 1.02); } 88% { transform: translateY(0) scale(1, 1); } }
+@keyframes m-jump-shadow { 0%, 14%, 66%, 100% { transform: scale(1); opacity: 1; } 34%, 50% { transform: scale(.65); opacity: .45; } }
+@keyframes m-pop { 0% { transform: scale(0); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes m-dots { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-3px); } }
+@keyframes m-flutter { 0% { transform: skewY(-6deg) scaleX(1); } 100% { transform: skewY(6deg) scaleX(.9); } }
+@keyframes m-nod { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-6deg); } 40% { transform: rotate(4deg); } 60% { transform: rotate(0); } }
+
+/* off hours: replaces the in-progress panel outside the schedule window */
+.off-panel { background: linear-gradient(135deg, var(--night-bg), var(--panel) 70%); padding: 18px 20px 16px; overflow: hidden; position: relative; }
+.off-head { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.moon { width: 52px; height: 52px; border-radius: 50%; flex: none; box-shadow: inset -13px 7px 0 0 var(--night), 0 0 28px 4px var(--night-glow); animation: drift 6s ease-in-out infinite alternate; }
+.off-kicker { color: var(--night); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+.off-count { font-size: clamp(24px, 3.2vw, 34px); font-weight: 680; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.off-head .btn { margin-left: auto; }
+.week { display: flex; gap: 6px; flex-wrap: wrap; margin: 16px 0 14px; padding: 0; list-style: none; }
+.week li { font-size: 12px; font-weight: 600; padding: 4px 0; width: 46px; text-align: center; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.week li.on { background: var(--night-bg); border-color: var(--night); color: var(--night); }
+.week li.today { outline: 2px solid var(--text); outline-offset: 1px; }
+.daybar { position: relative; height: 12px; border-radius: 6px; background: var(--track); }
+.daybar .seg { position: absolute; top: 0; bottom: 0; border-radius: 6px; background: var(--night); opacity: .8; }
+.daybar .now { position: absolute; top: -5px; bottom: -5px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--text); }
+.ticks { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-top: 5px; font-variant-numeric: tabular-nums; }
+.off-panel > p { margin: 12px 0 0; }
+@keyframes drift { from { transform: translateY(0) rotate(-4deg); } to { transform: translateY(-3px) rotate(4deg); } }
 
 /* feed */
 .feed { list-style: none; margin: 0; padding: 0 0 6px; overflow-y: auto; }
@@ -254,6 +433,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 }
 /* narrow screens: repository, reviews and last review only, like the wide rail */
 @media (max-width: 760px) {
+  .mascot { width: 54px; height: 54px; }
   .a-repos th:nth-child(n+4), .a-repos td:nth-child(n+4) { display: none; }
   .a-repos .repo-bar .track { display: none; }
   .a-repos th:nth-child(1) { width: 58%; }
@@ -309,7 +489,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 <section class="banner warn" role="alert" id="b-limit">
   <span class="ic" aria-hidden="true">❚❚</span>
   <div>
-    <strong>Claude usage limit reached. Reviews are paused{{with .Since}} since {{clock .}}{{end}}.</strong>
+    <strong>Claude usage limit reached. Reviews are paused{{with .Since}} since {{clock .}}{{end}}{{with .ResetsAt}} and resume at {{clock .}}{{end}}.</strong>
     <p>Nothing to do: {{.Hint}}. Paused runs aren't charged and don't count toward parking.</p>
     <pre>{{.Error}}</pre>
   </div>
@@ -329,12 +509,16 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
 <section class="panel strip" id="strip">
   <div class="hero">
     {{$k := .State.Kind}}
-    <span class="orb {{$k}}" aria-hidden="true"></span>
+    {{template "mascot" .}}
     <div class="hero-text">
       {{if .HasLive}}{{with .Live}}
         {{if .Cycle.Running}}
           <div class="hero-title">{{if .Cycle.Polling}}Checking {{.Cycle.Polling}}…{{else if .Running}}Reviewing {{len .Running}} PR{{if ne (len .Running) 1}}s{{end}}{{else}}Publishing results…{{end}}</div>
           <div class="hero-sub">Cycle {{.Cycle.Number}} · started <span data-since="{{rfc .Cycle.StartedAt}}">…</span> ago{{if .Cycle.Queued}} · {{.Cycle.Queued}} queued this cycle{{end}}</div>
+        {{else if and $.Schedule.Off (not .Running)}}{{with $.Schedule.Off}}
+          <div class="hero-title">Off hours{{with .NextOpen}} · Back <span data-until="{{rfc .}}">soon</span>{{end}}</div>
+          <div class="hero-sub">Outside the schedule window{{with .NextOpen}} · reviews resume {{clock .}}{{end}}</div>
+        {{end}}
         {{else if .Cycle.Number}}
           <div class="hero-title {{if eq $k "bad"}}bad{{else if eq $k "warn"}}warn{{end}}">Idle{{if not .Cycle.NextPollAt.IsZero}} · Next check <span data-until="{{rfc .Cycle.NextPollAt}}">soon</span>{{end}}</div>
           <div class="hero-sub">Last cycle finished at {{hms .Cycle.FinishedAt}}: {{.Cycle.LastResult}}</div>
@@ -347,7 +531,7 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
         <div class="hero-sub">Live activity is only available inside the daemon</div>
       {{end}}
     </div>
-    {{if .CanPoll}}
+    {{if and .CanPoll (not (and .Schedule.Off (not (and .HasLive .Live.Running))))}}
     <form hx-post="/actions/poll" hx-target="#live-root" hx-swap="morph:innerHTML" style="margin: 0;">
       <button type="submit" class="btn"{{if .Live.Cycle.Running}} disabled title="A cycle is already running"{{end}}>↻ Poll now</button>
     </form>
@@ -432,6 +616,31 @@ footer { margin-top: 6px; color: var(--muted); font-size: 12.5px; text-align: ce
     </div>
   </section>
   {{end}}
+
+  {{if and .Schedule.Off (not (and .HasLive .Live.Running))}}{{with .Schedule.Off}}
+  <section class="panel a-prog off-panel" id="off-hours" aria-labelledby="off-title">
+    <div class="off-head">
+      <div class="moon" aria-hidden="true"></div>
+      <div>
+        <div class="off-kicker" id="off-title">Off hours · reviews paused</div>
+        <div class="off-count">{{with .NextOpen}}Back <span data-until="{{rfc .}}">soon</span>{{else}}Paused{{end}}</div>
+        <div class="sub">{{with .NextOpen}}Reviews resume {{clock .}}{{end}}</div>
+      </div>
+      {{if $.CanPoll}}
+      <form hx-post="/actions/poll" hx-target="#live-root" hx-swap="morph:innerHTML" style="margin: 0 0 0 auto;">
+        <button type="submit" class="btn" title="Runs one cycle now, outside the window">↻ Review now anyway</button>
+      </form>
+      {{end}}
+    </div>
+    <ul class="week" aria-label="Review days">{{range .Week}}<li class="{{if .On}}on{{end}}{{if .Today}} today{{end}}"{{if .Today}} aria-current="date"{{end}} title="{{if .On}}Reviews run {{$.Schedule.Off.Hours}}{{else}}No reviews{{end}}">{{.Label}}</li>{{end}}</ul>
+    <div class="daybar" role="img" aria-label="Today: reviews run {{.Hours}} {{.Zone}}">
+      {{range .Window}}<span class="seg" style="left: {{printf "%.2f" .Left}}%; width: {{printf "%.2f" .Width}}%"></span>{{end}}
+      <span class="now" style="left: {{printf "%.2f" .NowPct}}%" title="Now"></span>
+    </div>
+    <div class="ticks" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+    <p class="sub">Window: {{$.Schedule.Window}}. PRs opened or updated now are reviewed when it opens.</p>
+  </section>
+  {{end}}{{end}}
 
   {{if .HasLive}}{{if .Live.Running}}{{$timeout := .ReviewTimeoutSeconds}}
   <section class="panel a-prog" id="in-progress">

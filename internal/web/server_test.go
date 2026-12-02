@@ -432,3 +432,19 @@ func TestUsageLimitBanner(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageLimitBannerEndsAtResetTime(t *testing.T) {
+	since := time.Now().Add(-time.Hour)
+	soon, passed := time.Now().Add(time.Hour), time.Now().Add(-time.Minute)
+
+	src := testSources(t, daemon.HealthStatus{LastPoll: time.Now(), ClaudeLimitError: "limit", ClaudeLimitErrorSince: &since, ClaudeLimitResetsAt: &soon}, nil)
+	body := get(t, NewHandler(src), "/", "127.0.0.1").Body.String()
+	if !strings.Contains(body, "and resume at "+clock(soon)) {
+		t.Error("banner should say when reviews resume")
+	}
+
+	src = testSources(t, daemon.HealthStatus{LastPoll: time.Now(), ClaudeLimitError: "limit", ClaudeLimitErrorSince: &since, ClaudeLimitResetsAt: &passed}, nil)
+	if st := Collect(src); st.Limit.Error != "" || st.State.Kind == "warn" {
+		t.Errorf("limit = %+v, state = %+v; want no warning once the reset time passed", st.Limit, st.State)
+	}
+}

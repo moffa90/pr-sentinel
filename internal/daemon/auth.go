@@ -14,6 +14,10 @@ import (
 type outage struct {
 	err   error     // last refusal seen; nil while it isn't happening
 	since time.Time // when the current outage was first seen
+	// resetsAt is when the refusal said it would stop (usage limits only);
+	// zero when unknown. Once it passes the outage ends without waiting for a
+	// run, since a quiet repo may not run a review for hours.
+	resetsAt time.Time
 }
 
 // authTracker follows the claude CLI's refusals across poll cycles, so an
@@ -33,13 +37,36 @@ func (a *authTracker) observe(r PollResult, notify *notifier.Dispatcher, now tim
 		ended:    "claude CLI login restored, reviews resumed",
 		endedMsg: "Claude CLI login restored; reviews resumed",
 	})
-	a.limit.update(r.LimitError, r.Ran, notify, now, outageText{
+	limitOver := !a.limit.resetsAt.IsZero() && !now.Before(a.limit.resetsAt)
+	a.limit.update(r.LimitError, r.Ran || limitOver, notify, now, outageText{
 		started:  "claude usage limit reached; reviews are paused until it resets",
 		alert:    "Claude usage limit reached. Reviews are paused; " + reviewer.UsageLimitHint + ".",
 		hint:     reviewer.UsageLimitHint,
 		ended:    "claude usage limit reset, reviews resumed",
 		endedMsg: "Claude usage limit reset; reviews resumed",
 	})
+	if r.LimitError != nil {
+		a.limit.resetsAt = limitResetAfter(r.LimitError.Error(), now)
+	}
+}
+
+// resetGrace is how long after its named reset time a refusal still counts as
+// naming that time. Without it, a refusal at 19:00:30 for "resets 7pm" would
+// read as 7pm tomorrow.
+const resetGrace = 10 * time.Minute
+
+// limitResetAfter is when the outage a refusal seen at now should end on its
+// own; zero means wait for a run. A new refusal can name a later reset (e.g.
+// the weekly limit after the 5-hour one). One that names a time already
+// passed (refused after the reset, the CLI rounding its time) is left to a
+// run to clear, rather than pushed a day ahead or ended at once, which would
+// start a new outage and alert again on the next refusal.
+func limitResetAfter(msg string, now time.Time) time.Time {
+	at, ok := reviewer.UsageLimitResetAt(msg, now.Add(-resetGrace))
+	if !ok || !at.After(now) {
+		return time.Time{}
+	}
+	return at
 }
 
 // outageText is what an outage logs and sends.
@@ -62,7 +89,7 @@ func (o *outage) update(refused error, cleared bool, notify *notifier.Dispatcher
 	case cleared && o.err != nil:
 		slog.Info(t.ended, "down_for", now.Sub(o.since).Round(time.Second))
 		Activity.Add(activity.LevelOK, "", 0, t.endedMsg)
-		o.err, o.since = nil, time.Time{}
+		*o = outage{}
 	}
 }
 
@@ -75,6 +102,10 @@ func (a *authTracker) annotate(h HealthStatus) HealthStatus {
 	if a.limit.err != nil {
 		since := a.limit.since.UTC()
 		h.ClaudeLimitError, h.ClaudeLimitErrorSince = a.limit.err.Error(), &since
+		if !a.limit.resetsAt.IsZero() {
+			at := a.limit.resetsAt.UTC()
+			h.ClaudeLimitResetsAt = &at
+		}
 	}
 	return h
 }
