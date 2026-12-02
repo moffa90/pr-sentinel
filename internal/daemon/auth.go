@@ -14,6 +14,10 @@ import (
 type outage struct {
 	err   error     // last refusal seen; nil while it isn't happening
 	since time.Time // when the current outage was first seen
+	// resetsAt is when the refusal said it would stop (usage limits only);
+	// zero when unknown. Once it passes the outage ends without waiting for a
+	// run, since a quiet repo may not run a review for hours.
+	resetsAt time.Time
 }
 
 // authTracker follows the claude CLI's refusals across poll cycles, so an
@@ -33,13 +37,19 @@ func (a *authTracker) observe(r PollResult, notify *notifier.Dispatcher, now tim
 		ended:    "claude CLI login restored, reviews resumed",
 		endedMsg: "Claude CLI login restored; reviews resumed",
 	})
-	a.limit.update(r.LimitError, r.Ran, notify, now, outageText{
+	limitOver := !a.limit.resetsAt.IsZero() && !now.Before(a.limit.resetsAt)
+	a.limit.update(r.LimitError, r.Ran || limitOver, notify, now, outageText{
 		started:  "claude usage limit reached; reviews are paused until it resets",
 		alert:    "Claude usage limit reached. Reviews are paused; " + reviewer.UsageLimitHint + ".",
 		hint:     reviewer.UsageLimitHint,
 		ended:    "claude usage limit reset, reviews resumed",
 		endedMsg: "Claude usage limit reset; reviews resumed",
 	})
+	if r.LimitError != nil {
+		// A new refusal can name a later reset (e.g. the weekly limit after
+		// the 5-hour one); unreadable means wait for a run.
+		a.limit.resetsAt, _ = reviewer.UsageLimitResetAt(r.LimitError.Error(), now)
+	}
 }
 
 // outageText is what an outage logs and sends.
@@ -62,7 +72,7 @@ func (o *outage) update(refused error, cleared bool, notify *notifier.Dispatcher
 	case cleared && o.err != nil:
 		slog.Info(t.ended, "down_for", now.Sub(o.since).Round(time.Second))
 		Activity.Add(activity.LevelOK, "", 0, t.endedMsg)
-		o.err, o.since = nil, time.Time{}
+		*o = outage{}
 	}
 }
 
@@ -75,6 +85,10 @@ func (a *authTracker) annotate(h HealthStatus) HealthStatus {
 	if a.limit.err != nil {
 		since := a.limit.since.UTC()
 		h.ClaudeLimitError, h.ClaudeLimitErrorSince = a.limit.err.Error(), &since
+		if !a.limit.resetsAt.IsZero() {
+			at := a.limit.resetsAt.UTC()
+			h.ClaudeLimitResetsAt = &at
+		}
 	}
 	return h
 }

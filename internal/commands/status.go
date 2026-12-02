@@ -33,10 +33,13 @@ func runStatus(cmd *cobra.Command, args []string) error {
 			age := time.Since(health.LastPoll).Round(time.Second)
 			fmt.Printf("  Last poll: %s ago  |  Cycles: %d  |  Last errors: %d\n",
 				age, health.CycleCount, health.LastErrors)
-			if health.ClaudeLimitError != "" {
+			if health.UsageLimited(time.Now()) {
+				hint := reviewer.UsageLimitHint
+				if at := health.ClaudeLimitResetsAt; at != nil {
+					hint = "resets at " + at.Local().Format("Mon 15:04")
+				}
 				fmt.Printf("%s Claude CLI: %s — %s\n", ui.IconDot,
-					ui.WarningStyle.Render("usage limit reached, reviews paused"),
-					reviewer.UsageLimitHint)
+					ui.WarningStyle.Render("usage limit reached, reviews paused"), hint)
 			}
 			if health.ClaudeAuthError != "" {
 				fmt.Printf("%s Claude CLI: %s — %s\n", ui.IconCross,

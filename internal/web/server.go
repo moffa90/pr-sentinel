@@ -55,7 +55,7 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 		}
 		return events
 	},
-}).ParseFS(templateFS, "templates/status.html", "templates/repos.html"))
+}).ParseFS(templateFS, "templates/status.html", "templates/repos.html", "templates/mascot.html"))
 
 // NewHandler returns the status page's HTTP handler:
 //

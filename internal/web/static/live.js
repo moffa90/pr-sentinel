@@ -12,7 +12,7 @@
   const conn = document.getElementById("conn");
   const lastOk = document.getElementById("last-ok");
   const favicon = document.getElementById("favicon");
-  const FAVICON_COLORS = { bad: "#dc3c3d", warn: "#e0a000", busy: "#257de0", idle: "#0aac23" };
+  const FAVICON_COLORS = { bad: "#dc3c3d", warn: "#e0a000", busy: "#257de0", idle: "#0aac23", off: "#4a5a8c" };
   let failures = 0;
   let lastKind = "";
 

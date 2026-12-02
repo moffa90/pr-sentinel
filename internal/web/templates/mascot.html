@@ -1,0 +1,103 @@
+{{/* The pr-sentinel mascot: a shield robot. data-mood (PageState.Mood) picks
+     the pose and animation in CSS; the parts never change, so a morph only
+     swaps the attribute and running animations aren't restarted on every
+     refresh. Props are hidden unless the mood shows them. */}}
+{{define "mascot"}}
+<div class="mascot" id="mascot" data-mood="{{.State.Mood}}" aria-hidden="true">
+<svg viewBox="0 0 120 120" focusable="false">
+  <ellipse class="m-shadow" cx="60" cy="109" rx="24" ry="4"/>
+
+  <g class="prop p-plug">
+    <path class="m-cable" d="M47 101 C40 114 24 114 18 106"/>
+    <rect class="m-plug" x="6" y="100" width="12" height="9" rx="2"/>
+    <path class="m-prong" d="M6 102.5 h-4 M6 106.5 h-4"/>
+  </g>
+
+  <g class="m-bot">
+    <g class="m-foot m-foot-l"><rect x="44" y="95" width="13" height="8" rx="4"/></g>
+    <g class="m-foot m-foot-r"><rect x="63" y="95" width="13" height="8" rx="4"/></g>
+    <g class="m-arm m-arm-l"><path class="m-limb" d="M31 62 Q21 70 19 80"/><circle class="m-hand" cx="19" cy="82" r="4.5"/></g>
+    <g class="m-arm m-arm-r"><path class="m-limb" d="M89 62 Q99 70 101 80"/><circle class="m-hand" cx="101" cy="82" r="4.5"/></g>
+
+    <g class="m-head">
+      <g class="m-ant">
+        <path class="m-ant-stem" d="M60 23 V11"/>
+        <circle class="m-ring m-ring-1" cx="60" cy="8" r="5"/>
+        <circle class="m-ring m-ring-2" cx="60" cy="8" r="5"/>
+        <circle class="m-ant-ball" cx="60" cy="8" r="4.5"/>
+      </g>
+      <path class="m-shell" d="M60 22 L92 31 V56 C92 77 78 90 60 98 C42 90 28 77 28 56 V31 Z"/>
+      <path class="m-shine" d="M35 36 L50 31.5"/>
+      <rect class="m-visor" x="37" y="42" width="46" height="24" rx="12"/>
+      <g class="m-eyes">
+        <g class="m-eye"><circle class="m-pupil" cx="60" cy="54" r="6.5"/><circle class="m-glint" cx="62.5" cy="51.5" r="2"/></g>
+        <path class="m-lid m-lid-closed" d="M52 54 Q60 59 68 54"/>
+        <path class="m-lid m-lid-happy" d="M52 57 Q60 48 68 57"/>
+        <path class="m-lid m-lid-x" d="M47 49 l8 8 m0 -8 l-8 8 M65 49 l8 8 m0 -8 l-8 8"/>
+      </g>
+      <path class="m-emblem" d="M53 77 l5 5 l9 -10"/>
+    </g>
+  </g>
+
+  <!-- off hours -->
+  <g class="prop p-cap">
+    <path class="m-cap" d="M30 33 C38 6 78 0 98 20 C104 26 107 33 108 42 C102 34 96 30 90 31 Z"/>
+    <path class="m-cap-band" d="M29 34 L60 25 L91 34"/>
+    <circle class="m-pom" cx="108" cy="43" r="5.5"/>
+  </g>
+  <g class="prop p-zzz">
+    <text class="z z1" x="95" y="30">z</text>
+    <text class="z z2" x="104" y="20">z</text>
+    <text class="z z3" x="113" y="9">Z</text>
+  </g>
+
+  <!-- reviewing -->
+  <g class="prop p-page">
+    <rect class="m-paper" x="72" y="74" width="30" height="34" rx="3"/>
+    <path class="m-text" d="M77 82 h20 M77 88 h16 M77 94 h20 M77 100 h12"/>
+  </g>
+  <g class="prop p-glass">
+    <circle class="m-lens" cx="84" cy="86" r="8"/>
+    <path class="m-handle" d="M90 92 L98 100"/>
+  </g>
+  <g class="prop p-count">
+    <circle cx="26" cy="20" r="10"/>
+    <text x="26" y="24.5">{{if .HasLive}}{{len .Live.Running}}{{end}}</text>
+  </g>
+
+  <!-- attention / login -->
+  <g class="prop p-bubble p-bang">
+    <path d="M90 24 L86 35 L99 24 Z"/><rect x="84" y="2" width="30" height="25" rx="10"/>
+    <text x="99" y="21">!</text>
+  </g>
+  <g class="prop p-bubble p-q">
+    <path d="M90 24 L86 35 L99 24 Z"/><rect x="84" y="2" width="30" height="25" rx="10"/>
+    <text x="99" y="21">?</text>
+  </g>
+  <g class="prop p-key">
+    <circle class="m-key" cx="11" cy="64" r="5.5"/>
+    <path class="m-key" d="M15 68 L26 79 M21 74 l-3 3 M24 77 l-3 3"/>
+  </g>
+
+  <!-- usage limit -->
+  <g class="prop p-battery">
+    <rect class="m-batt" x="86" y="6" width="24" height="13" rx="3"/>
+    <rect class="m-batt-nub" x="110" y="10" width="3" height="5" rx="1"/>
+    <rect class="m-batt-bar" x="89" y="9" width="5" height="7" rx="1"/>
+  </g>
+
+  <!-- a review was just posted -->
+  <g class="prop p-approve">
+    <circle cx="99" cy="18" r="12"/><path d="M93 18 l4 4 l8 -8"/>
+  </g>
+  <g class="prop p-comment">
+    <rect x="83" y="4" width="32" height="22" rx="10"/><path d="M90 25 L87 33 L98 25 Z"/>
+    <circle class="dot d1" cx="92" cy="15" r="2.4"/><circle class="dot d2" cx="99" cy="15" r="2.4"/><circle class="dot d3" cx="106" cy="15" r="2.4"/>
+  </g>
+  <g class="prop p-flag">
+    <path class="m-pole" d="M104 86 V38"/>
+    <path class="m-flag" d="M104 39 L119 46 L104 53 Z"/>
+  </g>
+</svg>
+</div>
+{{end}}

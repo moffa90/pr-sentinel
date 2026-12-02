@@ -90,6 +90,8 @@ type LoginStatus struct {
 	Error string     `json:"error,omitempty"`
 	Since *time.Time `json:"since,omitzero"`
 	Hint  string     `json:"hint,omitempty"`
+	// ResetsAt is when a usage limit resets, when the CLI said so.
+	ResetsAt *time.Time `json:"resets_at,omitzero"`
 }
 
 // ScheduleStatus reports the polling window.
@@ -98,6 +100,8 @@ type ScheduleStatus struct {
 	Active     bool   `json:"active"`
 	Window     string `json:"window,omitempty"`
 	NextChange string `json:"next_change,omitempty"`
+	// Off is set outside the window: what the page shows instead of live work.
+	Off *OffHours `json:"off,omitempty"`
 }
 
 // TodayStatus is the daily budget. Days are UTC, as the daemon counts them.
@@ -193,9 +197,39 @@ type RepoColumns struct {
 // PageState is the one-line state of the whole dashboard, for the browser
 // tab title, the favicon and screen-reader announcements.
 type PageState struct {
-	Kind  string `json:"kind"`  // "bad", "warn", "busy" or "idle"
+	Kind  string `json:"kind"`  // "bad", "warn", "busy", "off" or "idle"
 	Title string `json:"title"` // the tab title
 	Say   string `json:"say"`   // announced when it changes; no timers in it
+	// Mood picks the mascot's animation: login, stalled, limit, approved,
+	// commented, changes (a review was just posted), reviewing, attention,
+	// polling, off, starting or idle. Disconnected is the page's own state
+	// (body.offline), since the server can't report it.
+	Mood string `json:"mood"`
+}
+
+// celebrateFor is how long the mascot celebrates a posted review.
+const celebrateFor = 8 * time.Second
+
+// justPosted returns the mood for a review posted in the last few seconds,
+// or "" if there wasn't one.
+func justPosted(st Status) string {
+	if !st.HasLive {
+		return ""
+	}
+	for _, e := range st.Live.Events { // newest first
+		if st.GeneratedAt.Sub(e.At) > celebrateFor {
+			return ""
+		}
+		switch e.Verdict {
+		case "approve":
+			return "approved"
+		case "comment":
+			return "commented"
+		case "request-changes":
+			return "changes"
+		}
+	}
+	return ""
 }
 
 // History is the recent-days summary and its charts.
@@ -271,8 +305,8 @@ func Collect(src Sources) Status {
 		if h.ClaudeAuthError != "" {
 			st.Login = LoginStatus{Error: h.ClaudeAuthError, Since: h.ClaudeAuthErrorSince, Hint: reviewer.LoginHint}
 		}
-		if h.ClaudeLimitError != "" {
-			st.Limit = LoginStatus{Error: h.ClaudeLimitError, Since: h.ClaudeLimitErrorSince, Hint: reviewer.UsageLimitHint}
+		if h.UsageLimited(now) {
+			st.Limit = LoginStatus{Error: h.ClaudeLimitError, Since: h.ClaudeLimitErrorSince, Hint: reviewer.UsageLimitHint, ResetsAt: h.ClaudeLimitResetsAt}
 		}
 	}
 
@@ -286,6 +320,7 @@ func Collect(src Sources) Status {
 			if next := cfg.Schedule.NextWindowOpen(now); !next.IsZero() {
 				st.Schedule.NextChange = next.Format("Mon 15:04 MST")
 			}
+			st.Schedule.Off = buildOffHours(cfg.Schedule, now)
 		}
 	}
 
@@ -433,12 +468,21 @@ func pageState(st Status) PageState {
 	const suffix = " · pr-sentinel"
 	switch {
 	case st.Login.Error != "":
-		return PageState{Kind: "bad", Title: "✕ Claude login needed" + suffix, Say: "Claude CLI is not logged in; reviews are paused."}
+		return PageState{Kind: "bad", Title: "✕ Claude login needed" + suffix, Say: "Claude CLI is not logged in; reviews are paused.", Mood: "login"}
 	case st.Daemon.Known && st.Daemon.Stale:
-		return PageState{Kind: "bad", Title: "✕ Daemon stalled" + suffix, Say: "The daemon has stopped polling."}
+		return PageState{Kind: "bad", Title: "✕ Daemon stalled" + suffix, Say: "The daemon has stopped polling.", Mood: "stalled"}
 	case st.Limit.Error != "":
-		return PageState{Kind: "warn", Title: "❚❚ Usage limit reached" + suffix, Say: "Claude usage limit reached; reviews are paused until it resets."}
+		return PageState{Kind: "warn", Title: "❚❚ Usage limit reached" + suffix, Say: "Claude usage limit reached; reviews are paused until it resets.", Mood: "limit"}
 	}
+	ps := activeState(st, suffix)
+	if mood := justPosted(st); mood != "" {
+		ps.Mood = mood
+	}
+	return ps
+}
+
+// activeState is the page state when nothing blocks reviews.
+func activeState(st Status, suffix string) PageState {
 	parked := 0
 	for _, a := range st.Attention {
 		if a.Parked {
@@ -451,16 +495,26 @@ func pageState(st Status) PageState {
 		if parked > 0 {
 			t += fmt.Sprintf(" · ⚠ %d parked", parked)
 		}
-		return PageState{Kind: "busy", Title: t + suffix, Say: fmt.Sprintf("Reviewing %d pull request%s.", n, plural(n))}
+		return PageState{Kind: "busy", Title: t + suffix, Say: fmt.Sprintf("Reviewing %d pull request%s.", n, plural(n)), Mood: "reviewing"}
 	}
 	if len(st.Attention) > 0 {
 		n := len(st.Attention)
-		return PageState{Kind: "warn", Title: fmt.Sprintf("⚠ %d need attention", n) + suffix, Say: fmt.Sprintf("%d pull request%s need attention.", n, plural(n))}
+		return PageState{Kind: "warn", Title: fmt.Sprintf("⚠ %d need attention", n) + suffix, Say: fmt.Sprintf("%d pull request%s need attention.", n, plural(n)), Mood: "attention"}
 	}
 	if st.HasLive && st.Live.Cycle.Running {
-		return PageState{Kind: "busy", Title: "● Polling" + suffix, Say: "Polling GitHub."}
+		return PageState{Kind: "busy", Title: "● Polling" + suffix, Say: "Polling GitHub.", Mood: "polling"}
 	}
-	return PageState{Kind: "idle", Title: "Idle" + suffix, Say: "Idle."}
+	if st.Schedule.Off != nil {
+		say := "Outside the schedule window; reviews are paused."
+		if st.Schedule.NextChange != "" {
+			say = "Outside the schedule window; reviews resume " + st.Schedule.NextChange + "."
+		}
+		return PageState{Kind: "off", Title: "☾ Off hours" + suffix, Say: say, Mood: "off"}
+	}
+	if st.HasLive && st.Live.Cycle.Number == 0 {
+		return PageState{Kind: "idle", Title: "Starting · pr-sentinel", Say: "Starting up.", Mood: "starting"}
+	}
+	return PageState{Kind: "idle", Title: "Idle" + suffix, Say: "Idle.", Mood: "idle"}
 }
 
 // scheduleDays renders schedule days as "Mon–Fri" for a weekday run, or a
