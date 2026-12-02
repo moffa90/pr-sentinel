@@ -46,6 +46,32 @@ func TestBuildOffHours(t *testing.T) {
 	}
 }
 
+func TestBuildOffHours_OvernightAndDaysOnly(t *testing.T) {
+	// Fri 22:00–06:00 runs into Saturday morning, so Saturday is on.
+	s := schedule.Config{Days: []string{"fri"}, StartTime: "22:00", EndTime: "06:00", Timezone: "UTC"}
+	o := buildOffHours(s, time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)) // Thursday
+	on := map[string]bool{}
+	for _, d := range o.Week {
+		on[d.Label] = d.On
+	}
+	if !on["Fri"] || !on["Sat"] || on["Thu"] || on["Sun"] {
+		t.Errorf("week = %+v, want Fri and Sat on", o.Week)
+	}
+
+	s = schedule.Config{Days: []string{"mon"}, Timezone: "UTC"}
+	if o := buildOffHours(s, time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)); o.Hours != "all day" {
+		t.Errorf("hours = %q, want all day", o.Hours)
+	}
+}
+
+func BenchmarkBuildOffHours(b *testing.B) {
+	s := schedule.Config{Days: []string{"mon", "tue", "wed", "thu", "fri"}, StartTime: "08:00", EndTime: "19:00", Timezone: "America/New_York"}
+	now := time.Now()
+	for i := 0; i < b.N; i++ {
+		buildOffHours(s, now)
+	}
+}
+
 func TestOffHoursPanel(t *testing.T) {
 	src := testSources(t, daemon.HealthStatus{LastPoll: time.Now()}, nil)
 	cfg := src.Config()

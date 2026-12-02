@@ -66,7 +66,11 @@ func UsageLimitResetAt(msg string, seen time.Time) (time.Time, bool) {
 			return time.Time{}, false
 		}
 		if !at.After(seen) {
-			at = at.AddDate(1, 0, 0)
+			// Feb 29 next year normalises to Mar 1; the month check
+			// rejects it (and maxResetAhead would anyway).
+			if at = at.AddDate(1, 0, 0); at.Month() != mon {
+				return time.Time{}, false
+			}
 		}
 	default:
 		at = time.Date(local.Year(), local.Month(), local.Day(), h, mi, 0, 0, loc)

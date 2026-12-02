@@ -46,10 +46,27 @@ func (a *authTracker) observe(r PollResult, notify *notifier.Dispatcher, now tim
 		endedMsg: "Claude usage limit reset; reviews resumed",
 	})
 	if r.LimitError != nil {
-		// A new refusal can name a later reset (e.g. the weekly limit after
-		// the 5-hour one); unreadable means wait for a run.
-		a.limit.resetsAt, _ = reviewer.UsageLimitResetAt(r.LimitError.Error(), now)
+		a.limit.resetsAt = limitResetAfter(r.LimitError.Error(), now)
 	}
+}
+
+// resetGrace is how long after its named reset time a refusal still counts as
+// naming that time. Without it, a refusal at 19:00:30 for "resets 7pm" would
+// read as 7pm tomorrow.
+const resetGrace = 10 * time.Minute
+
+// limitResetAfter is when the outage a refusal seen at now should end on its
+// own; zero means wait for a run. A new refusal can name a later reset (e.g.
+// the weekly limit after the 5-hour one). One that names a time already
+// passed (refused after the reset, the CLI rounding its time) is left to a
+// run to clear, rather than pushed a day ahead or ended at once, which would
+// start a new outage and alert again on the next refusal.
+func limitResetAfter(msg string, now time.Time) time.Time {
+	at, ok := reviewer.UsageLimitResetAt(msg, now.Add(-resetGrace))
+	if !ok || !at.After(now) {
+		return time.Time{}
+	}
+	return at
 }
 
 // outageText is what an outage logs and sends.

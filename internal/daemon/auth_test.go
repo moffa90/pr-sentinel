@@ -257,3 +257,19 @@ func TestAuthTracker_UsageLimitEndsAtItsResetTime(t *testing.T) {
 		t.Error("an outage without a reset time ended without a run")
 	}
 }
+
+// A refusal just after the time it names (the CLI rounds it) must not push
+// the reset a day ahead, nor end the outage at once; a run clears it.
+func TestLimitResetAfter(t *testing.T) {
+	at := time.Date(2026, 12, 1, 19, 0, 30, 0, time.UTC)
+	if got := limitResetAfter("resets 7pm (UTC)", at); !got.IsZero() {
+		t.Errorf("got %v, want zero (wait for a run), not tomorrow", got)
+	}
+	want := time.Date(2026, 12, 1, 19, 30, 0, 0, time.UTC)
+	if got := limitResetAfter("resets 7:30pm (UTC)", at); !got.Equal(want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if got := limitResetAfter("resets 9am (UTC)", at); !got.Equal(time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("got %v, want tomorrow 9am", got)
+	}
+}
