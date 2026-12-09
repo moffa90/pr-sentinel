@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,8 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 	"money":    func(v float64) string { return fmt.Sprintf("$%.2f", v) },
 	"refresh":  func() int { return refreshSeconds },
 	"hms":      func(t time.Time) string { return t.Local().Format("15:04:05") },
+	"dayKey":   func(t time.Time) string { return t.Local().Format("20060102") },
+	"dayLabel": dayLabel,
 	"rfc":      func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"prurl":    prURL,
 	"duration": shortDuration,
@@ -64,9 +67,17 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 //	GET /api/status      the same data as JSON
 //	GET /static/live.js  the live-refresh script
 //
-// Requests whose Host isn't a loopback name are refused, so a web page on
-// another origin can't read the status through DNS rebinding.
+// Requests whose Host isn't a loopback name (or, with web.allow_lan, this
+// machine's own address or name) are refused, so a web page on another origin
+// can't read the status through DNS rebinding. Requests from another machine
+// get a read-only page: no actions and no repository editor.
 func NewHandler(src Sources) http.Handler {
+	ro := src
+	ro.ReadOnly, ro.RequestPoll, ro.ConfigPath = true, nil, ""
+	return secure(src.Config, newMux(src), newMux(ro))
+}
+
+func newMux(src Sources) *http.ServeMux {
 	mux := http.NewServeMux()
 	render := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +101,10 @@ func NewHandler(src Sources) http.Handler {
 		if !allowAction(w, r) {
 			return
 		}
+		if src.ReadOnly {
+			http.Error(w, "the dashboard is read-only from other machines", http.StatusForbidden)
+			return
+		}
 		if src.RequestPoll == nil {
 			http.Error(w, "polling is only available inside the daemon", http.StatusConflict)
 			return
@@ -101,6 +116,10 @@ func NewHandler(src Sources) http.Handler {
 	})
 	mux.HandleFunc("POST /actions/retry", func(w http.ResponseWriter, r *http.Request) {
 		if !allowAction(w, r) {
+			return
+		}
+		if src.ReadOnly {
+			http.Error(w, "the dashboard is read-only from other machines", http.StatusForbidden)
 			return
 		}
 		repo, head := r.PostFormValue("repo"), r.PostFormValue("head")
@@ -129,7 +148,7 @@ func NewHandler(src Sources) http.Handler {
 			slog.Warn("status page: writing JSON failed", "error", err)
 		}
 	})
-	return secure(mux)
+	return mux
 }
 
 // allowAction guards state-changing requests against other websites: the
@@ -159,11 +178,12 @@ func configuredRepo(cfg config.Config, repo string) bool {
 	return false
 }
 
-// secure refuses non-loopback Host headers and sets headers that keep the
-// page from being framed, sniffed, cached, or loading anything external.
-func secure(next http.Handler) http.Handler {
+// secure refuses Host headers that don't name this machine, sets headers that
+// keep the page from being framed, sniffed, cached, or loading anything
+// external, and sends requests from other machines to the read-only handler.
+func secure(cfg func() config.Config, full, readOnly http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isLoopbackHost(r.Host) {
+		if !allowedHost(r.Host, cfg().Web) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
@@ -173,19 +193,79 @@ func secure(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
-		next.ServeHTTP(w, r)
+		if isLoopbackRemote(r.RemoteAddr) {
+			full.ServeHTTP(w, r)
+		} else {
+			readOnly.ServeHTTP(w, r)
+		}
 	})
 }
 
-// isLoopbackHost reports whether a Host header names this machine.
-func isLoopbackHost(hostport string) bool {
+// hostOf strips the port, IPv6 brackets and a trailing dot from a Host header.
+func hostOf(hostport string) string {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
 	}
-	host = strings.Trim(host, "[]")
+	return strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+}
+
+// isLoopbackHost reports whether a Host header names this machine's loopback.
+func isLoopbackHost(hostport string) bool {
+	host := hostOf(hostport)
 	if strings.EqualFold(host, "localhost") {
 		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// allowedHost reports whether the page answers to a Host header: loopback
+// always; with AllowLAN also this machine's interface addresses, its host
+// name (with or without ".local") and the configured AllowedHosts.
+func allowedHost(hostport string, web config.WebConfig) bool {
+	if isLoopbackHost(hostport) {
+		return true
+	}
+	if !web.AllowLAN {
+		return false
+	}
+	host := hostOf(hostport)
+	for _, a := range web.AllowedHosts {
+		if strings.EqualFold(host, strings.TrimSuffix(a, ".")) {
+			return true
+		}
+	}
+	if name, err := os.Hostname(); err == nil && name != "" {
+		name = strings.TrimSuffix(name, ".local")
+		if strings.EqualFold(host, name) || strings.EqualFold(host, name+".local") {
+			return true
+		}
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && isLocalIP(ip)
+}
+
+// isLocalIP reports whether ip is one of this machine's interface addresses;
+// read on each request, since DHCP can change them while the daemon runs.
+var isLocalIP = func(ip net.IP) bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// isLoopbackRemote reports whether a request came from this machine.
+func isLoopbackRemote(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
@@ -274,6 +354,24 @@ func clock(t time.Time) string {
 		return "—"
 	}
 	return t.Local().Format("Mon Jan 2 15:04 MST")
+}
+
+// dayLabel names t's local day for the feed's day dividers, relative to now:
+// "Today", "Yesterday", "Mon, Dec 7", or with the year when it isn't now's.
+func dayLabel(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	y, m, d := now.Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	switch {
+	case !t.Before(today):
+		return "Today"
+	case !t.Before(today.AddDate(0, 0, -1)):
+		return "Yesterday"
+	case t.Year() == now.Year():
+		return t.Format("Mon, Jan 2")
+	default:
+		return t.Format("Mon, Jan 2, 2006")
+	}
 }
 
 // shortSHA abbreviates a commit ID.

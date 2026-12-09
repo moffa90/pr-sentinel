@@ -42,6 +42,7 @@ func get(t *testing.T, h http.Handler, path, host string) *httptest.ResponseReco
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.Host = host
+	req.RemoteAddr = "127.0.0.1:50000"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -143,6 +144,7 @@ func TestHandler_RefusesForeignHostsAndMethods(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	req.Host = "127.0.0.1"
+	req.RemoteAddr = "127.0.0.1:50000"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
@@ -260,6 +262,7 @@ func TestNoLiveSectionWithoutTracker(t *testing.T) {
 func post(t *testing.T, h http.Handler, path string, form url.Values, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	req.RemoteAddr = "127.0.0.1:50000"
 	req.Host = "127.0.0.1:8787"
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	for k, v := range headers {

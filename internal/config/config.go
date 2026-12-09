@@ -48,12 +48,21 @@ type Config struct {
 	Web                WebConfig          `yaml:"web"`
 }
 
-// WebConfig controls the read-only status page the daemon serves. The page
-// has no authentication, so Listen must be a loopback address. Changes take
-// effect when the daemon restarts, not on hot reload.
+// WebConfig controls the status page the daemon serves. The page has no
+// authentication, so Listen must be a loopback address unless AllowLAN is
+// set; then other machines get a read-only page (actions and the repository
+// editor stay loopback-only). Changes take effect when the daemon restarts,
+// not on hot reload.
 type WebConfig struct {
 	Enabled bool   `yaml:"enabled"`
 	Listen  string `yaml:"listen"` // host:port; default 127.0.0.1:8787
+	// AllowLAN lets Listen be any address (e.g. 0.0.0.0:8787) and accepts
+	// this machine's IPs and host name as Host, besides loopback.
+	AllowLAN bool `yaml:"allow_lan,omitempty"`
+	// AllowedHosts adds Host names the page answers to with AllowLAN (a DNS
+	// name or alias for this machine); anything else is refused, so DNS
+	// rebinding still can't read the page.
+	AllowedHosts []string `yaml:"allowed_hosts,omitempty"`
 }
 
 // ReviewConfig holds review behaviour settings.
@@ -296,17 +305,17 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if c.Web.Enabled {
-		if err := validateLoopbackListen(c.Web.Listen); err != nil {
+		if err := validateListen(c.Web.Listen, c.Web.AllowLAN); err != nil {
 			return fmt.Errorf("web.listen: %w", err)
 		}
 	}
 	return nil
 }
 
-// validateLoopbackListen checks that addr is host:port on a loopback
-// interface. The status page shows PR titles and errors without any
-// authentication, so it must not be reachable from the network.
-func validateLoopbackListen(addr string) error {
+// validateListen checks that addr is host:port, on a loopback interface
+// unless lan is set. The status page shows PR titles and errors without any
+// authentication, so it is only reachable from the network when asked for.
+func validateListen(addr string, lan bool) error {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("must be host:port, got %q: %w", addr, err)
@@ -314,11 +323,18 @@ func validateLoopbackListen(addr string) error {
 	if p, err := net.LookupPort("tcp", port); err != nil || p <= 0 {
 		return fmt.Errorf("invalid port in %q", addr)
 	}
-	if host == "localhost" {
+	if host == "localhost" || (lan && host == "") {
 		return nil
 	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("must be a loopback address (127.0.0.1, ::1 or localhost), got %q", host)
+	ip := net.ParseIP(host)
+	if lan && ip != nil {
+		return nil
+	}
+	if ip == nil || !ip.IsLoopback() {
+		if lan {
+			return fmt.Errorf("must be an IP address, localhost or :port, got %q", host)
+		}
+		return fmt.Errorf("must be a loopback address (127.0.0.1, ::1 or localhost) unless web.allow_lan is set, got %q", host)
 	}
 	return nil
 }
