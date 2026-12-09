@@ -74,7 +74,9 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 func NewHandler(src Sources) http.Handler {
 	ro := src
 	ro.ReadOnly, ro.RequestPoll, ro.ConfigPath = true, nil, ""
-	return secure(src.Config, newMux(src), newMux(ro))
+	// web.* needs a restart to change, so the startup config is the one that
+	// applies; reloading it per request would read the file on every poll.
+	return secure(newHostCheck(src.Config().Web), newMux(src), newMux(ro))
 }
 
 func newMux(src Sources) *http.ServeMux {
@@ -181,9 +183,9 @@ func configuredRepo(cfg config.Config, repo string) bool {
 // secure refuses Host headers that don't name this machine, sets headers that
 // keep the page from being framed, sniffed, cached, or loading anything
 // external, and sends requests from other machines to the read-only handler.
-func secure(cfg func() config.Config, full, readOnly http.Handler) http.Handler {
+func secure(allowed func(host string) bool, full, readOnly http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !allowedHost(r.Host, cfg().Web) {
+		if !allowed(r.Host) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
@@ -193,7 +195,7 @@ func secure(cfg func() config.Config, full, readOnly http.Handler) http.Handler 
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
-		if isLoopbackRemote(r.RemoteAddr) {
+		if fromThisMachine(r.RemoteAddr) {
 			full.ServeHTTP(w, r)
 		} else {
 			readOnly.ServeHTTP(w, r)
@@ -220,30 +222,35 @@ func isLoopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// allowedHost reports whether the page answers to a Host header: loopback
+// newHostCheck returns whether the page answers to a Host header: loopback
 // always; with AllowLAN also this machine's interface addresses, its host
-// name (with or without ".local") and the configured AllowedHosts.
-func allowedHost(hostport string, web config.WebConfig) bool {
-	if isLoopbackHost(hostport) {
-		return true
-	}
-	if !web.AllowLAN {
-		return false
-	}
-	host := hostOf(hostport)
-	for _, a := range web.AllowedHosts {
-		if strings.EqualFold(host, strings.TrimSuffix(a, ".")) {
-			return true
+// name (with or without ".local") and the configured AllowedHosts. Names are
+// collected once; interface addresses are checked per request.
+func newHostCheck(web config.WebConfig) func(hostport string) bool {
+	names := map[string]bool{}
+	if web.AllowLAN {
+		for _, a := range web.AllowedHosts {
+			names[strings.ToLower(strings.TrimSuffix(a, "."))] = true
+		}
+		if name, err := os.Hostname(); err == nil && name != "" {
+			name = strings.ToLower(strings.TrimSuffix(name, ".local"))
+			names[name], names[name+".local"] = true, true
 		}
 	}
-	if name, err := os.Hostname(); err == nil && name != "" {
-		name = strings.TrimSuffix(name, ".local")
-		if strings.EqualFold(host, name) || strings.EqualFold(host, name+".local") {
+	return func(hostport string) bool {
+		if isLoopbackHost(hostport) {
 			return true
 		}
+		if !web.AllowLAN {
+			return false
+		}
+		host := strings.ToLower(hostOf(hostport))
+		if names[host] {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && isLocalIP(ip)
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && isLocalIP(ip)
 }
 
 // isLocalIP reports whether ip is one of this machine's interface addresses;
@@ -261,14 +268,16 @@ var isLocalIP = func(ip net.IP) bool {
 	return false
 }
 
-// isLoopbackRemote reports whether a request came from this machine.
-func isLoopbackRemote(remoteAddr string) bool {
+// fromThisMachine reports whether a request came from this machine: over
+// loopback, or to the LAN URL from one of its own addresses (a TCP peer
+// can't spoof its source address and still complete the handshake).
+func fromThisMachine(remoteAddr string) bool {
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
 		host = remoteAddr
 	}
 	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return ip != nil && (ip.IsLoopback() || isLocalIP(ip))
 }
 
 // Serve listens on addr and serves h until ctx is cancelled, then shuts down

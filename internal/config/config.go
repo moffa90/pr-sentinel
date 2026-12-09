@@ -57,7 +57,11 @@ type WebConfig struct {
 	Enabled bool   `yaml:"enabled"`
 	Listen  string `yaml:"listen"` // host:port; default 127.0.0.1:8787
 	// AllowLAN lets Listen be any address (e.g. 0.0.0.0:8787) and accepts
-	// this machine's IPs and host name as Host, besides loopback.
+	// this machine's IPs and host name as Host, besides loopback. There is no
+	// authentication: anyone on the network can then read PR titles, review
+	// errors and failure messages (which may include local paths or CLI
+	// output), and cost through /api/status. Only enable it on a network you
+	// trust.
 	AllowLAN bool `yaml:"allow_lan,omitempty"`
 	// AllowedHosts adds Host names the page answers to with AllowLAN (a DNS
 	// name or alias for this machine); anything else is refused, so DNS

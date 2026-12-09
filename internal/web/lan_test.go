@@ -39,8 +39,8 @@ func TestAllowedHost(t *testing.T) {
 		{"192.168.1.20.nip.io:8787", lan, false},
 	}
 	for _, tt := range tests {
-		if got := allowedHost(tt.host, tt.web); got != tt.want {
-			t.Errorf("allowedHost(%q, lan=%v) = %v, want %v", tt.host, tt.web.AllowLAN, got, tt.want)
+		if got := newHostCheck(tt.web)(tt.host); got != tt.want {
+			t.Errorf("hostCheck(%q, lan=%v) = %v, want %v", tt.host, tt.web.AllowLAN, got, tt.want)
 		}
 	}
 }
@@ -103,8 +103,11 @@ func TestLANVisitorsGetAReadOnlyPage(t *testing.T) {
 		t.Errorf("a LAN visitor triggered %d polls", polls)
 	}
 
-	// The same Host from this machine keeps the full page.
-	if rec := do(http.MethodPost, "/actions/poll", "127.0.0.1:51000"); rec.Code != http.StatusOK || polls != 1 {
-		t.Errorf("POST /actions/poll from loopback: status = %d, polls = %d", rec.Code, polls)
+	// The same Host from this machine keeps the full page, over loopback or
+	// from its own LAN address.
+	for i, remote := range []string{"127.0.0.1:51000", "192.168.1.20:51000"} {
+		if rec := do(http.MethodPost, "/actions/poll", remote); rec.Code != http.StatusOK || polls != i+1 {
+			t.Errorf("POST /actions/poll from %s: status = %d, polls = %d", remote, rec.Code, polls)
+		}
 	}
 }

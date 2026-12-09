@@ -149,9 +149,9 @@ func startStatusPage(ctx context.Context, cfg config.Config, store *state.Store,
 	}
 	if announce {
 		fmt.Printf("  Status page: %s\n", ui.BrandStyle.Render("http://"+cfg.Web.Listen+"/"))
-		if cfg.Web.AllowLAN {
+		host, port, _ := net.SplitHostPort(cfg.Web.Listen) // checked by Validate
+		if ip := net.ParseIP(host); cfg.Web.AllowLAN && host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 			if name, err := os.Hostname(); err == nil {
-				_, port, _ := net.SplitHostPort(cfg.Web.Listen)
 				fmt.Printf("  From the LAN (view only): %s\n", ui.BrandStyle.Render("http://"+name+":"+port+"/"))
 			}
 		}
