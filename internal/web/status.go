@@ -39,7 +39,9 @@ type Sources struct {
 	// ConfigPath is the config file the repository editor writes; "" turns
 	// editing off.
 	ConfigPath string
-	Now        func() time.Time // defaults to time.Now
+	// ReadOnly serves another machine on the LAN: no actions, no editor.
+	ReadOnly bool
+	Now      func() time.Time // defaults to time.Now
 }
 
 // Status is everything the page shows; /api/status returns it as JSON.
@@ -58,6 +60,7 @@ type Status struct {
 	Repos     []RepoItem      `json:"repos"`
 	CanPoll   bool            `json:"-"`
 	CanEdit   bool            `json:"-"`
+	ReadOnly  bool            `json:"-"`
 	// RepoColumns drives which repo settings get their own column.
 	RepoColumns RepoColumns `json:"-"`
 	State       PageState   `json:"state"`
@@ -266,6 +269,7 @@ func Collect(src Sources) Status {
 		HasLive:              src.Activity != nil,
 		CanPoll:              src.RequestPoll != nil,
 		CanEdit:              src.ConfigPath != "",
+		ReadOnly:             src.ReadOnly,
 		Live:                 src.Activity.Snapshot(),
 		ReviewTimeoutSeconds: int(cfg.ReviewTimeout.Seconds()),
 		History:              History{Days: chartDays},

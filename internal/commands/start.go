@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -147,7 +148,14 @@ func startStatusPage(ctx context.Context, cfg config.Config, store *state.Store,
 		ConfigPath:  config.DefaultConfigPath(),
 	}
 	if announce {
-		fmt.Printf("  Status page: %s\n\n", ui.BrandStyle.Render("http://"+cfg.Web.Listen+"/"))
+		fmt.Printf("  Status page: %s\n", ui.BrandStyle.Render("http://"+cfg.Web.Listen+"/"))
+		host, port, _ := net.SplitHostPort(cfg.Web.Listen) // checked by Validate
+		if ip := net.ParseIP(host); cfg.Web.AllowLAN && host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			if name, err := os.Hostname(); err == nil {
+				fmt.Printf("  From the LAN (view only): %s\n", ui.BrandStyle.Render("http://"+name+":"+port+"/"))
+			}
+		}
+		fmt.Println()
 	}
 	go func() {
 		if err := web.Serve(ctx, cfg.Web.Listen, web.NewHandler(src)); err != nil {

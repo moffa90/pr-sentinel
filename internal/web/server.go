@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -11,8 +12,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/moffa90/pr-sentinel/internal/activity"
@@ -36,6 +39,11 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 	"money":    func(v float64) string { return fmt.Sprintf("$%.2f", v) },
 	"refresh":  func() int { return refreshSeconds },
 	"hms":      func(t time.Time) string { return t.Local().Format("15:04:05") },
+	"hm":       func(t time.Time) string { return t.Local().Format("15:04") },
+	"stamp":    func(t time.Time) string { return t.Local().Format("Mon Jan 2 15:04:05 MST") },
+	"dayKey":   func(t time.Time) string { return t.Local().Format("20060102") },
+	"dayLabel": dayLabel,
+	"build":    func() string { return buildID },
 	"rfc":      func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"prurl":    prURL,
 	"duration": shortDuration,
@@ -64,9 +72,74 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 //	GET /api/status      the same data as JSON
 //	GET /static/live.js  the live-refresh script
 //
-// Requests whose Host isn't a loopback name are refused, so a web page on
-// another origin can't read the status through DNS rebinding.
+// Requests whose Host isn't a loopback name (or, with web.allow_lan, this
+// machine's own address or name) are refused, so a web page on another origin
+// can't read the status through DNS rebinding. Requests from another machine
+// get a read-only page: no actions and no repository editor.
 func NewHandler(src Sources) http.Handler {
+	ro := src
+	ro.ReadOnly, ro.RequestPoll, ro.ConfigPath = true, nil, ""
+	// web.* needs a restart to change, so the startup config is the one that
+	// applies; reloading it per request would read the file on every poll.
+	web := src.Config().Web
+	full, readOnly := newMux(src), newMux(ro)
+	if web.APIToken != "" {
+		// Token-authenticated, so it is served to other machines too.
+		h := apiPoll(src, web.APIToken)
+		full.Handle("POST /api/poll", h)
+		readOnly.Handle("POST /api/poll", h)
+	}
+	return secure(newHostCheck(web), full, readOnly)
+}
+
+// bearerToken returns the credentials of an "Authorization: Bearer <token>"
+// header; the scheme is case-insensitive (RFC 7235) and surrounding spaces
+// are ignored. It returns "" for any other header.
+func bearerToken(h string) string {
+	scheme, cred, ok := strings.Cut(strings.TrimSpace(h), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(cred)
+}
+
+// apiPoll serves POST /api/poll: a poll cycle now (every repo, even outside
+// the schedule window) for a caller holding web.api_token, such as an agent
+// that just opened or pushed to a PR. It answers 202 with whether this call
+// queued the cycle; false means one was already pending, which covers it.
+func apiPoll(src Sources, token string) http.HandlerFunc {
+	want := []byte(token)
+	var lastWarn atomic.Int64 // unix seconds of the last refusal logged at Warn
+	return func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(bearerToken(r.Header.Get("Authorization"))), want) != 1 {
+			// At most one warning a minute, so a LAN peer sending bad
+			// requests can't flood the log; the rest go to Debug.
+			level := slog.LevelDebug
+			if now := time.Now().Unix(); now-lastWarn.Load() >= 60 {
+				lastWarn.Store(now)
+				level = slog.LevelWarn
+			}
+			slog.Log(r.Context(), level, "status page: API poll refused", "remote", r.RemoteAddr)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="pr-sentinel"`)
+			http.Error(w, "missing or wrong bearer token", http.StatusUnauthorized)
+			return
+		}
+		if src.RequestPoll == nil {
+			http.Error(w, "polling is only available inside the daemon", http.StatusConflict)
+			return
+		}
+		queued := src.RequestPoll()
+		if queued {
+			src.Activity.Note(activity.KindPoll, "", 0, "Poll requested by API")
+		}
+		slog.Info("poll requested by API", "remote", r.RemoteAddr, "queued", queued)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]bool{"queued": queued})
+	}
+}
+
+func newMux(src Sources) *http.ServeMux {
 	mux := http.NewServeMux()
 	render := func(name string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -90,17 +163,25 @@ func NewHandler(src Sources) http.Handler {
 		if !allowAction(w, r) {
 			return
 		}
+		if src.ReadOnly {
+			http.Error(w, "the dashboard is read-only from other machines", http.StatusForbidden)
+			return
+		}
 		if src.RequestPoll == nil {
 			http.Error(w, "polling is only available inside the daemon", http.StatusConflict)
 			return
 		}
 		if src.RequestPoll() {
-			src.Activity.Add(activity.LevelInfo, "", 0, "Poll requested from the dashboard")
+			src.Activity.Note(activity.KindPoll, "", 0, "Poll requested from the dashboard")
 		}
 		render("content")(w, r)
 	})
 	mux.HandleFunc("POST /actions/retry", func(w http.ResponseWriter, r *http.Request) {
 		if !allowAction(w, r) {
+			return
+		}
+		if src.ReadOnly {
+			http.Error(w, "the dashboard is read-only from other machines", http.StatusForbidden)
 			return
 		}
 		repo, head := r.PostFormValue("repo"), r.PostFormValue("head")
@@ -117,7 +198,7 @@ func NewHandler(src Sources) http.Handler {
 		}
 		if cleared {
 			slog.Info("failed review attempts cleared from the dashboard", "repo", repo, "pr", pr, "head", head)
-			src.Activity.Add(activity.LevelInfo, repo, pr, "Unparked from the dashboard; it will be retried on the next cycle")
+			src.Activity.Note(activity.KindUnpark, repo, pr, "Unparked from the dashboard; it will be retried on the next cycle")
 		}
 		render("content")(w, r)
 	})
@@ -129,7 +210,7 @@ func NewHandler(src Sources) http.Handler {
 			slog.Warn("status page: writing JSON failed", "error", err)
 		}
 	})
-	return secure(mux)
+	return mux
 }
 
 // allowAction guards state-changing requests against other websites: the
@@ -159,11 +240,12 @@ func configuredRepo(cfg config.Config, repo string) bool {
 	return false
 }
 
-// secure refuses non-loopback Host headers and sets headers that keep the
-// page from being framed, sniffed, cached, or loading anything external.
-func secure(next http.Handler) http.Handler {
+// secure refuses Host headers that don't name this machine, sets headers that
+// keep the page from being framed, sniffed, cached, or loading anything
+// external, and sends requests from other machines to the read-only handler.
+func secure(allowed func(host string) bool, full, readOnly http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isLoopbackHost(r.Host) {
+		if !allowed(r.Host) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
@@ -173,22 +255,89 @@ func secure(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
-		next.ServeHTTP(w, r)
+		if fromThisMachine(r.RemoteAddr) {
+			full.ServeHTTP(w, r)
+		} else {
+			readOnly.ServeHTTP(w, r)
+		}
 	})
 }
 
-// isLoopbackHost reports whether a Host header names this machine.
-func isLoopbackHost(hostport string) bool {
+// hostOf strips the port, IPv6 brackets and a trailing dot from a Host header.
+func hostOf(hostport string) string {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
 	}
-	host = strings.Trim(host, "[]")
+	return strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+}
+
+// isLoopbackHost reports whether a Host header names this machine's loopback.
+func isLoopbackHost(hostport string) bool {
+	host := hostOf(hostport)
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// newHostCheck returns whether the page answers to a Host header: loopback
+// always; with AllowLAN also this machine's interface addresses, its host
+// name (with or without ".local") and the configured AllowedHosts. Names are
+// collected once; interface addresses are checked per request.
+func newHostCheck(web config.WebConfig) func(hostport string) bool {
+	names := map[string]bool{}
+	if web.AllowLAN {
+		for _, a := range web.AllowedHosts {
+			names[strings.ToLower(strings.TrimSuffix(a, "."))] = true
+		}
+		if name, err := os.Hostname(); err == nil && name != "" {
+			name = strings.ToLower(strings.TrimSuffix(name, ".local"))
+			names[name], names[name+".local"] = true, true
+		}
+	}
+	return func(hostport string) bool {
+		if isLoopbackHost(hostport) {
+			return true
+		}
+		if !web.AllowLAN {
+			return false
+		}
+		host := strings.ToLower(hostOf(hostport))
+		if names[host] {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && isLocalIP(ip)
+	}
+}
+
+// isLocalIP reports whether ip is one of this machine's interface addresses;
+// read on each request, since DHCP can change them while the daemon runs.
+var isLocalIP = func(ip net.IP) bool {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// fromThisMachine reports whether a request came from this machine: over
+// loopback, or to the LAN URL from one of its own addresses (a TCP peer
+// can't spoof its source address and still complete the handshake).
+func fromThisMachine(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || isLocalIP(ip))
 }
 
 // Serve listens on addr and serves h until ctx is cancelled, then shuts down
@@ -274,6 +423,29 @@ func clock(t time.Time) string {
 		return "—"
 	}
 	return t.Local().Format("Mon Jan 2 15:04 MST")
+}
+
+// buildID changes on every daemon start. The page's styles and scripts load
+// once, while polling only swaps the content, so live.js reloads a tab whose
+// content comes from a newer build than the page it was opened with.
+var buildID = strconv.FormatInt(time.Now().UnixNano(), 36)
+
+// dayLabel names t's local day for the feed's day dividers, relative to now:
+// "Today", "Yesterday", "Mon, Dec 7", or with the year when it isn't now's.
+func dayLabel(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	y, m, d := now.Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	switch {
+	case !t.Before(today):
+		return "Today"
+	case !t.Before(today.AddDate(0, 0, -1)):
+		return "Yesterday"
+	case t.Year() == now.Year():
+		return t.Format("Mon, Jan 2")
+	default:
+		return t.Format("Mon, Jan 2, 2006")
+	}
 }
 
 // shortSHA abbreviates a commit ID.

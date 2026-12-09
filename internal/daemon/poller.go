@@ -659,7 +659,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 			if !cfg.Schedule.IsActive(now) {
 				next := cfg.Schedule.NextWindowOpen(now)
 				if !wasOutsideSchedule {
-					Activity.Add(activity.LevelInfo, "", 0, "Schedule window closed; polling paused")
+					Activity.Note(activity.KindScheduleClosed, "", 0, "Schedule window closed; polling paused")
 					if !next.IsZero() {
 						slog.Info("schedule window closed, pausing", "next_open", next.Format("Mon 15:04 MST"))
 					} else {
@@ -689,7 +689,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 
 			if wasOutsideSchedule {
 				slog.Info("schedule window open, resuming polls")
-				Activity.Add(activity.LevelInfo, "", 0, "Schedule window open; polling resumed")
+				Activity.Note(activity.KindScheduleOpen, "", 0, "Schedule window open; polling resumed")
 				wasOutsideSchedule = false
 			}
 		}
@@ -719,7 +719,7 @@ func RunDaemon(ctx context.Context, cfg config.Config, store *state.Store, notif
 		}
 	}
 
-	Activity.Add(activity.LevelInfo, "", 0, "Daemon started")
+	Activity.Note(activity.KindDaemon, "", 0, "Daemon started")
 
 	// Run immediately on start.
 	runCycle(false)

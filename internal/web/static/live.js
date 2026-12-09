@@ -5,7 +5,8 @@
 //   - pauses polling while the tab is hidden,
 //   - ticks elapsed/countdown timers and review progress bars,
 //   - animates only feed rows added after the first load,
-//   - keeps <details> open or closed as the viewer left them.
+//   - keeps <details> open or closed as the viewer left them,
+//   - reloads the page when the daemon restarted with a different build.
 (() => {
   "use strict";
   const root = document.getElementById("live-root");
@@ -47,9 +48,18 @@
     }
   }
 
+  const buildMeta = document.querySelector('meta[name="pr-sentinel-build"]');
+  const pageBuild = buildMeta ? buildMeta.content : "";
+
   function syncState() {
     const st = root.querySelector("#page-state");
     if (!st) return;
+    // The daemon restarted with a newer build: this tab's styles and scripts
+    // are stale, so load the page again.
+    if (pageBuild && st.dataset.build && st.dataset.build !== pageBuild) {
+      location.reload();
+      return;
+    }
     if (st.dataset.title) document.title = st.dataset.title;
     const kind = st.dataset.kind || "idle";
     if (kind !== lastKind && favicon) {

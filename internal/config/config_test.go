@@ -440,6 +440,15 @@ func TestValidate_Web(t *testing.T) {
 		{name: "no port", web: WebConfig{Enabled: true, Listen: "127.0.0.1"}, wantErr: true},
 		{name: "bad port", web: WebConfig{Enabled: true, Listen: "127.0.0.1:http-ish"}, wantErr: true},
 		{name: "empty", web: WebConfig{Enabled: true, Listen: ""}, wantErr: true},
+		{name: "lan all interfaces", web: WebConfig{Enabled: true, Listen: "0.0.0.0:8787", AllowLAN: true}},
+		{name: "lan empty host", web: WebConfig{Enabled: true, Listen: ":8787", AllowLAN: true}},
+		{name: "lan specific address", web: WebConfig{Enabled: true, Listen: "192.168.1.10:8787", AllowLAN: true}},
+		{name: "lan loopback", web: WebConfig{Enabled: true, Listen: DefaultWebListen, AllowLAN: true}},
+		{name: "lan host name", web: WebConfig{Enabled: true, Listen: "mac.local:8787", AllowLAN: true}, wantErr: true},
+		{name: "lan bad port", web: WebConfig{Enabled: true, Listen: "0.0.0.0:x", AllowLAN: true}, wantErr: true},
+		{name: "api token", web: WebConfig{Enabled: true, Listen: DefaultWebListen, APIToken: "0123456789abcdef0123456789abcdef"}},
+		{name: "short api token", web: WebConfig{Enabled: true, Listen: DefaultWebListen, APIToken: "secret"}, wantErr: true},
+		{name: "api token with spaces", web: WebConfig{Enabled: true, Listen: DefaultWebListen, APIToken: " 0123456789abcdef0123456789abcdef"}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
