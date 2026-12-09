@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -37,8 +38,11 @@ var statusTemplate = template.Must(template.New("status.html").Funcs(template.Fu
 	"money":    func(v float64) string { return fmt.Sprintf("$%.2f", v) },
 	"refresh":  func() int { return refreshSeconds },
 	"hms":      func(t time.Time) string { return t.Local().Format("15:04:05") },
+	"hm":       func(t time.Time) string { return t.Local().Format("15:04") },
+	"stamp":    func(t time.Time) string { return t.Local().Format("Mon Jan 2 15:04:05 MST") },
 	"dayKey":   func(t time.Time) string { return t.Local().Format("20060102") },
 	"dayLabel": dayLabel,
+	"build":    func() string { return buildID },
 	"rfc":      func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"prurl":    prURL,
 	"duration": shortDuration,
@@ -76,7 +80,43 @@ func NewHandler(src Sources) http.Handler {
 	ro.ReadOnly, ro.RequestPoll, ro.ConfigPath = true, nil, ""
 	// web.* needs a restart to change, so the startup config is the one that
 	// applies; reloading it per request would read the file on every poll.
-	return secure(newHostCheck(src.Config().Web), newMux(src), newMux(ro))
+	web := src.Config().Web
+	full, readOnly := newMux(src), newMux(ro)
+	if web.APIToken != "" {
+		// Token-authenticated, so it is served to other machines too.
+		h := apiPoll(src, web.APIToken)
+		full.Handle("POST /api/poll", h)
+		readOnly.Handle("POST /api/poll", h)
+	}
+	return secure(newHostCheck(web), full, readOnly)
+}
+
+// apiPoll serves POST /api/poll: a poll cycle now (every repo, even outside
+// the schedule window) for a caller holding web.api_token, such as an agent
+// that just opened or pushed to a PR. It answers 202 with whether this call
+// queued the cycle; false means one was already pending, which covers it.
+func apiPoll(src Sources, token string) http.HandlerFunc {
+	want := []byte("Bearer " + token)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+			slog.Warn("status page: API poll refused", "remote", r.RemoteAddr)
+			w.Header().Set("WWW-Authenticate", `Bearer realm="pr-sentinel"`)
+			http.Error(w, "missing or wrong bearer token", http.StatusUnauthorized)
+			return
+		}
+		if src.RequestPoll == nil {
+			http.Error(w, "polling is only available inside the daemon", http.StatusConflict)
+			return
+		}
+		queued := src.RequestPoll()
+		if queued {
+			src.Activity.Note(activity.KindPoll, "", 0, "Poll requested by API")
+		}
+		slog.Info("poll requested by API", "remote", r.RemoteAddr, "queued", queued)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]bool{"queued": queued})
+	}
 }
 
 func newMux(src Sources) *http.ServeMux {
@@ -112,7 +152,7 @@ func newMux(src Sources) *http.ServeMux {
 			return
 		}
 		if src.RequestPoll() {
-			src.Activity.Add(activity.LevelInfo, "", 0, "Poll requested from the dashboard")
+			src.Activity.Note(activity.KindPoll, "", 0, "Poll requested from the dashboard")
 		}
 		render("content")(w, r)
 	})
@@ -138,7 +178,7 @@ func newMux(src Sources) *http.ServeMux {
 		}
 		if cleared {
 			slog.Info("failed review attempts cleared from the dashboard", "repo", repo, "pr", pr, "head", head)
-			src.Activity.Add(activity.LevelInfo, repo, pr, "Unparked from the dashboard; it will be retried on the next cycle")
+			src.Activity.Note(activity.KindUnpark, repo, pr, "Unparked from the dashboard; it will be retried on the next cycle")
 		}
 		render("content")(w, r)
 	})
@@ -364,6 +404,11 @@ func clock(t time.Time) string {
 	}
 	return t.Local().Format("Mon Jan 2 15:04 MST")
 }
+
+// buildID changes on every daemon start. The page's styles and scripts load
+// once, while polling only swaps the content, so live.js reloads a tab whose
+// content comes from a newer build than the page it was opened with.
+var buildID = strconv.FormatInt(time.Now().UnixNano(), 36)
 
 // dayLabel names t's local day for the feed's day dividers, relative to now:
 // "Today", "Yesterday", "Mon, Dec 7", or with the year when it isn't now's.

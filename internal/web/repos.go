@@ -154,7 +154,7 @@ func registerRepoRoutes(mux *http.ServeMux, src Sources) {
 				msg = "Repository " + changed[0]
 			}
 			slog.Info("repository config changed from the dashboard", "repo", repo.Name, "changed", strings.Join(changed, ","))
-			src.Activity.Add(activity.LevelInfo, repo.Name, 0, msg)
+			src.Activity.Note(activity.KindConfig, repo.Name, 0, msg)
 		}
 		w.Header().Set("HX-Trigger", "config-saved")
 		fragment(w, "repo-saved", repo.Name)

@@ -67,6 +67,11 @@ type WebConfig struct {
 	// name or alias for this machine); anything else is refused, so DNS
 	// rebinding still can't read the page.
 	AllowedHosts []string `yaml:"allowed_hosts,omitempty"`
+	// APIToken turns on POST /api/poll for scripts and agents (e.g. after a
+	// push), from loopback or, with AllowLAN, the network. Callers send it as
+	// "Authorization: Bearer <token>". At least 32 characters; generate one
+	// with `openssl rand -hex 32`. Empty disables the endpoint.
+	APIToken string `yaml:"api_token,omitempty"`
 }
 
 // ReviewConfig holds review behaviour settings.
@@ -312,9 +317,15 @@ func (c *Config) Validate() error {
 		if err := validateListen(c.Web.Listen, c.Web.AllowLAN); err != nil {
 			return fmt.Errorf("web.listen: %w", err)
 		}
+		if t := c.Web.APIToken; t != "" && (len(t) < minAPITokenLen || strings.TrimSpace(t) != t) {
+			return fmt.Errorf("web.api_token must be at least %d characters with no surrounding spaces (try `openssl rand -hex 32`)", minAPITokenLen)
+		}
 	}
 	return nil
 }
+
+// minAPITokenLen keeps web.api_token from being guessable.
+const minAPITokenLen = 32
 
 // validateListen checks that addr is host:port, on a loopback interface
 // unless lan is set. The status page shows PR titles and errors without any

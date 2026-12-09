@@ -42,3 +42,25 @@ func TestFeedHasOneDividerPerDay(t *testing.T) {
 		t.Error("today's events have no Today divider")
 	}
 }
+
+func TestFeedIconFollowsEventKind(t *testing.T) {
+	src := testSources(t, daemon.HealthStatus{}, nil)
+	src.Activity = activity.New(10)
+	src.Activity.Note(activity.KindPoll, "", 0, "Poll requested")
+	src.Activity.Note(activity.KindScheduleClosed, "", 0, "Schedule window closed")
+	src.Activity.Add(activity.LevelInfo, "", 0, "something else")
+	src.Activity.AddReview("o/r", 1, "approve", "Posted review")
+	body := get(t, NewHandler(src), "/", "127.0.0.1:8787").Body.String()
+	for _, label := range []string{`aria-label="poll"`, `aria-label="schedule closed"`, `aria-label="info"`, `aria-label="approved"`} {
+		if !strings.Contains(body, label) {
+			t.Errorf("feed has no %s icon", label)
+		}
+	}
+}
+
+func TestPageCarriesItsBuildForReload(t *testing.T) {
+	body := get(t, NewHandler(testSources(t, daemon.HealthStatus{}, nil)), "/", "127.0.0.1:8787").Body.String()
+	if !strings.Contains(body, `<meta name="pr-sentinel-build" content="`+buildID+`">`) || !strings.Contains(body, `data-build="`+buildID+`"`) {
+		t.Error("page and content don't both carry the build id live.js compares")
+	}
+}

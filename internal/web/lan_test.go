@@ -111,3 +111,63 @@ func TestLANVisitorsGetAReadOnlyPage(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIPoll(t *testing.T) {
+	orig := isLocalIP
+	isLocalIP = func(ip net.IP) bool { return ip.Equal(net.ParseIP("192.168.1.20")) }
+	t.Cleanup(func() { isLocalIP = orig })
+
+	const token = "0123456789abcdef0123456789abcdef"
+	src := testSources(t, daemon.HealthStatus{}, nil)
+	cfg := src.Config()
+	cfg.Web = config.WebConfig{Enabled: true, Listen: "0.0.0.0:8787", AllowLAN: true, APIToken: token}
+	src.Config = func() config.Config { return cfg }
+	src.Activity = activity.New(10)
+	pending := false
+	src.RequestPoll = func() bool { q := !pending; pending = true; return q }
+	h := NewHandler(src)
+
+	call := func(remote, auth string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/poll", nil)
+		req.Host = "192.168.1.20:8787"
+		req.RemoteAddr = remote
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	const lanPeer = "10.0.6.12:40000"
+	for name, auth := range map[string]string{"no token": "", "wrong token": "Bearer nope", "bare token": token} {
+		if rec := call(lanPeer, auth); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: status = %d, want 401", name, rec.Code)
+		}
+	}
+	if pending {
+		t.Fatal("a refused call queued a poll")
+	}
+	rec := call(lanPeer, "Bearer "+token)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"queued":true`) {
+		t.Fatalf("LAN caller with token: status = %d body = %s", rec.Code, rec.Body)
+	}
+	if rec := call("127.0.0.1:40000", "Bearer "+token); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"queued":false`) {
+		t.Errorf("second call while pending: status = %d body = %s", rec.Code, rec.Body)
+	}
+	if body := get(t, h, "/api/status", "127.0.0.1").Body.String(); strings.Contains(body, token) {
+		t.Error("/api/status leaks the API token")
+	}
+}
+
+func TestAPIPollOffWithoutToken(t *testing.T) {
+	src := testSources(t, daemon.HealthStatus{}, nil)
+	src.RequestPoll = func() bool { t.Error("polled without a token configured"); return true }
+	req := httptest.NewRequest(http.MethodPost, "/api/poll", nil)
+	req.Host, req.RemoteAddr = "127.0.0.1:8787", "127.0.0.1:40000"
+	req.Header.Set("Authorization", "Bearer ")
+	rec := httptest.NewRecorder()
+	NewHandler(src).ServeHTTP(rec, req)
+	if rec.Code == http.StatusAccepted {
+		t.Errorf("status = %d; the endpoint should be off", rec.Code)
+	}
+}

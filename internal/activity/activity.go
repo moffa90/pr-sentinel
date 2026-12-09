@@ -21,6 +21,19 @@ const (
 	LevelError = "error"
 )
 
+// Event kinds name what a routine (info) event is about, so the page can give
+// each its own icon. Verdicts, warnings and errors are marked by Verdict and
+// Level instead.
+const (
+	KindStart          = "start"           // a model run started
+	KindPoll           = "poll"            // a poll was requested
+	KindDaemon         = "daemon"          // the daemon started
+	KindScheduleOpen   = "schedule-open"   // the schedule window opened
+	KindScheduleClosed = "schedule-closed" // the schedule window closed
+	KindUnpark         = "unpark"          // failed attempts were cleared
+	KindConfig         = "config"          // repository settings changed
+)
+
 // Run is a review whose model run is in progress.
 type Run struct {
 	Repo      string    `json:"repo"`
@@ -41,6 +54,8 @@ type Event struct {
 	// Verdict is set on a published review ("approve", "comment",
 	// "request-changes") so the page can mark it by verdict.
 	Verdict string `json:"verdict,omitempty"`
+	// Kind is one of the Kind constants on an info event; "" for others.
+	Kind string `json:"kind,omitempty"`
 }
 
 // Cycle is the state of the poll loop.
@@ -161,7 +176,7 @@ func (t *Tracker) ReviewStarted(r Run) {
 	if r.Kind == "follow-up" {
 		kind = "follow-up review"
 	}
-	t.addLocked(Event{Level: LevelInfo, Repo: r.Repo, PRNumber: r.PRNumber, Message: "Started " + kind + ": " + r.Title})
+	t.addLocked(Event{Level: LevelInfo, Repo: r.Repo, PRNumber: r.PRNumber, Kind: KindStart, Message: "Started " + kind + ": " + r.Title})
 }
 
 // ReviewEnded removes a model run from the in-progress list. The outcome is
@@ -183,6 +198,16 @@ func (t *Tracker) Add(level, repo string, pr int64, message string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.addLocked(Event{Level: level, Repo: repo, PRNumber: pr, Message: message})
+}
+
+// Note appends a routine info event of the given kind (a Kind constant).
+func (t *Tracker) Note(kind, repo string, pr int64, message string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.addLocked(Event{Level: LevelInfo, Kind: kind, Repo: repo, PRNumber: pr, Message: message})
 }
 
 // AddReview appends a published review's outcome, tagged with its verdict.

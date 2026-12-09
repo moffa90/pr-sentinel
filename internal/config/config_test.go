@@ -446,6 +446,9 @@ func TestValidate_Web(t *testing.T) {
 		{name: "lan loopback", web: WebConfig{Enabled: true, Listen: DefaultWebListen, AllowLAN: true}},
 		{name: "lan host name", web: WebConfig{Enabled: true, Listen: "mac.local:8787", AllowLAN: true}, wantErr: true},
 		{name: "lan bad port", web: WebConfig{Enabled: true, Listen: "0.0.0.0:x", AllowLAN: true}, wantErr: true},
+		{name: "api token", web: WebConfig{Enabled: true, Listen: DefaultWebListen, APIToken: "0123456789abcdef0123456789abcdef"}},
+		{name: "short api token", web: WebConfig{Enabled: true, Listen: DefaultWebListen, APIToken: "secret"}, wantErr: true},
+		{name: "api token with spaces", web: WebConfig{Enabled: true, Listen: DefaultWebListen, APIToken: " 0123456789abcdef0123456789abcdef"}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
