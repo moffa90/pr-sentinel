@@ -139,7 +139,7 @@ func TestAPIPoll(t *testing.T) {
 		return rec
 	}
 	const lanPeer = "10.0.6.12:40000"
-	for name, auth := range map[string]string{"no token": "", "wrong token": "Bearer nope", "bare token": token} {
+	for name, auth := range map[string]string{"no token": "", "wrong token": "Bearer nope", "bare token": token, "basic scheme": "Basic " + token, "empty bearer": "Bearer "} {
 		if rec := call(lanPeer, auth); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s: status = %d, want 401", name, rec.Code)
 		}
@@ -151,7 +151,7 @@ func TestAPIPoll(t *testing.T) {
 	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"queued":true`) {
 		t.Fatalf("LAN caller with token: status = %d body = %s", rec.Code, rec.Body)
 	}
-	if rec := call("127.0.0.1:40000", "Bearer "+token); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"queued":false`) {
+	if rec := call("127.0.0.1:40000", "bearer   "+token+" "); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"queued":false`) {
 		t.Errorf("second call while pending: status = %d body = %s", rec.Code, rec.Body)
 	}
 	if body := get(t, h, "/api/status", "127.0.0.1").Body.String(); strings.Contains(body, token) {

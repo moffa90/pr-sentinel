@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/moffa90/pr-sentinel/internal/activity"
@@ -91,15 +92,34 @@ func NewHandler(src Sources) http.Handler {
 	return secure(newHostCheck(web), full, readOnly)
 }
 
+// bearerToken returns the credentials of an "Authorization: Bearer <token>"
+// header; the scheme is case-insensitive (RFC 7235) and surrounding spaces
+// are ignored. It returns "" for any other header.
+func bearerToken(h string) string {
+	scheme, cred, ok := strings.Cut(strings.TrimSpace(h), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return ""
+	}
+	return strings.TrimSpace(cred)
+}
+
 // apiPoll serves POST /api/poll: a poll cycle now (every repo, even outside
 // the schedule window) for a caller holding web.api_token, such as an agent
 // that just opened or pushed to a PR. It answers 202 with whether this call
 // queued the cycle; false means one was already pending, which covers it.
 func apiPoll(src Sources, token string) http.HandlerFunc {
-	want := []byte("Bearer " + token)
+	want := []byte(token)
+	var lastWarn atomic.Int64 // unix seconds of the last refusal logged at Warn
 	return func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
-			slog.Warn("status page: API poll refused", "remote", r.RemoteAddr)
+		if subtle.ConstantTimeCompare([]byte(bearerToken(r.Header.Get("Authorization"))), want) != 1 {
+			// At most one warning a minute, so a LAN peer sending bad
+			// requests can't flood the log; the rest go to Debug.
+			level := slog.LevelDebug
+			if now := time.Now().Unix(); now-lastWarn.Load() >= 60 {
+				lastWarn.Store(now)
+				level = slog.LevelWarn
+			}
+			slog.Log(r.Context(), level, "status page: API poll refused", "remote", r.RemoteAddr)
 			w.Header().Set("WWW-Authenticate", `Bearer realm="pr-sentinel"`)
 			http.Error(w, "missing or wrong bearer token", http.StatusUnauthorized)
 			return
